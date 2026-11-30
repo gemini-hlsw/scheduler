@@ -1,0 +1,1 @@
+The Operation and Simulation tabs have their own build parameters panels: Operation picks how many nights from tonight the visibility covers and a night start and end inside tonight's night, while Simulation picks any visibility range and any night start and end. Each panel shows the parameters its server last received.
