@@ -121,6 +121,8 @@ type NightPlansError {
   error: String!
 }
 
+union NightPlansResponse = NewNightPlans | NightPlansError
+
 union NightPlansResponseRT = NewNightPlans | NightPlansError | NewPlansRT | NightPlansWithEvent | ProposedNightPlans | PlanDecision
 
 type NightPlansWithEvent {
@@ -196,7 +198,6 @@ type ProposedNightPlans {
 
 type Query {
   version: Version!
-  schedule(scheduleId: String!, newScheduleInput: CreateNewScheduleInput!): String!
   scheduleV2: String!
   onDemandSchedule: String!
   planStatus: PlanStatusResponse!
@@ -361,6 +362,7 @@ input SiteNightTimesEntry {
 scalar Sites
 
 type Subscription {
+  runSchedule(newScheduleInput: CreateNewScheduleInput!): NightPlansResponse!
   queueSchedule(scheduleId: String!): NightPlansResponseRT!
   buildParametersUpdates: BuildParametersResponse!
   programSelectionUpdates: ProgramSelection!

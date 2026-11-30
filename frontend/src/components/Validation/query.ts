@@ -1,7 +1,11 @@
 import { graphql } from "@/gql";
-export const scheduleQuery = graphql(`
-  query schedule(
-    $scheduleId: String!
+
+// Starts a run and brings back its plans, or a NightPlansError, on the same
+// subscription: the server answers the connection that asked, so no run id is
+// needed to tell concurrent users apart. NightPlansFields lives in
+// GlobalState/scheduleSubscription.tsx.
+export const runScheduleSubscription = graphql(`
+  subscription runSchedule(
     $startTime: String!
     $endTime: String!
     $sites: Sites!
@@ -17,8 +21,7 @@ export const scheduleQuery = graphql(`
     $ranker: RankerName
     $programs: [String!]!
   ) {
-    schedule(
-      scheduleId: $scheduleId
+    runSchedule(
       newScheduleInput: {
         startTime: $startTime
         sites: $sites
@@ -35,6 +38,20 @@ export const scheduleQuery = graphql(`
         numNightsToSchedule: $numNightsToSchedule
         programs: $programs
       }
-    )
+    ) {
+      __typename
+      ... on NewNightPlans {
+        nightPlans {
+          ...NightPlansFields
+        }
+        plansSummary {
+          summary
+          metricsPerBand
+        }
+      }
+      ... on NightPlansError {
+        error
+      }
+    }
   }
 `);

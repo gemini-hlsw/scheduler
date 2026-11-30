@@ -30,12 +30,12 @@ export default function ControlPanel({
   vertical?: boolean;
   validationMode?: boolean;
 }) {
-  const { setConnectionState, uuid } = useContext(GlobalStateContext);
+  const { setConnectionState } = useContext(GlobalStateContext);
   const isOperationConnected = useReactiveVar(isSchedulerConnectedVar);
 
   useEffect(() => {
     setConnectionState({
-      name: uuid,
+      name: "Validation",
       isConnected: isOperationConnected,
     });
   }, [isOperationConnected]);
