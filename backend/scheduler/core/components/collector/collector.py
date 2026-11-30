@@ -1178,8 +1178,15 @@ class Collector(SchedulerComponent):
         if not payloads:
             return
         known = await calc.target_repo.get_by_names(list(payloads))
+        if len(known) == len(payloads):
+            return
+        # Another run may be registering the same targets: wait for it, then look again,
+        # so they are not created twice. The lock is released by the commit below.
+        await calc.target_repo.lock_registration()
+        known = await calc.target_repo.get_by_names(list(payloads))
         missing = [payload for name, payload in payloads.items() if name not in known]
         if not missing:
+            await calc.session.commit()
             return
 
         _logger.info(f'Registering {len(missing)} targets in Sight for {start_date}..{end_date}.')
