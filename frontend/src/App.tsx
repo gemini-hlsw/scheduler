@@ -12,7 +12,6 @@ import {
 } from "./components/GlobalState/RealtimeBackend";
 import { Toaster } from "@/components/ui/sonner";
 import { toast } from "sonner";
-import { type RunSummary } from "./types";
 import { type PlanReview } from "./components/GlobalState/planReview";
 import { type QueueScheduleSubscription } from "./gql/graphql";
 
@@ -59,26 +58,14 @@ function applyLivePlanMessage(
 
 function App() {
   const {
-    setNightPlans,
     rtPlanReview,
     simPlanReview,
-    setPlansSummary,
-    setLoadingPlan,
     setRtLoadingPlan,
     setSimLoadingPlan,
     setOperationNight,
-    uuid,
   } = useContext(GlobalStateContext);
 
   const { pathname } = useLocation();
-
-  const {
-    data: scheduleData,
-    loading: subscriptionLoading,
-    error,
-  } = useSubscription(subscriptionQueueSchedule, {
-    variables: { scheduleId: uuid },
-  });
 
   const {
     data: rtData,
@@ -121,52 +108,6 @@ function App() {
       setOperationNight(operationNightData.operationNight);
     }
   }, [operationNightData]);
-
-  useEffect(() => {
-    try {
-      if (!subscriptionLoading) {
-        if (
-          scheduleData &&
-          scheduleData.queueSchedule.__typename === "NewNightPlans"
-        ) {
-          setNightPlans(scheduleData.queueSchedule.nightPlans.nightTimeline);
-          setPlansSummary(scheduleData.queueSchedule.plansSummary);
-        } else if (
-          scheduleData &&
-          scheduleData.queueSchedule.__typename === "NightPlansError"
-        ) {
-          toast.error(scheduleData.queueSchedule.error, {
-            closeButton: true,
-            duration: Infinity,
-            toasterId: "validation",
-          });
-          setNightPlans([]);
-          setPlansSummary({} as RunSummary);
-        } else if (
-          scheduleData &&
-          scheduleData.queueSchedule.__typename === "NewPlansRT"
-        ) {
-          // Deprecated
-          console.log("Deprecated method");
-        } else {
-          toast.error(
-            error?.message ??
-              "Unknown type, probbably due a mismatch between server and UI versions",
-            {
-              closeButton: true,
-              duration: Infinity,
-              toasterId: "validation",
-            },
-          );
-          setNightPlans([]);
-          setPlansSummary({} as RunSummary);
-        }
-        setLoadingPlan(false);
-      }
-    } catch (e) {
-      console.log(e);
-    }
-  }, [scheduleData, subscriptionLoading]);
 
   useEffect(() => {
     try {

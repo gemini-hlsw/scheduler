@@ -33,7 +33,7 @@ export default function Header({ title }: { title: string }) {
           {connectionState.isConnected !== null && (
             <ConnectionBadge
               isOnline={connectionState.isConnected}
-              text={`ID: ${connectionState.name} | `}
+              text={`${connectionState.name} | `}
               className="font-bold"
             />
           )}

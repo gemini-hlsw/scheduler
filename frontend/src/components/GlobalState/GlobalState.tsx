@@ -62,7 +62,6 @@ interface GlobalStateContextType {
   setWindDirection: React.Dispatch<React.SetStateAction<number>>;
   windSpeed: number;
   setWindSpeed: React.Dispatch<React.SetStateAction<number>>;
-  uuid: string;
 }
 
 export const GlobalStateContext = createContext<GlobalStateContextType>(null!);
@@ -106,13 +105,6 @@ export default function GlobalStateProvider({
   const [loadingPlan, setLoadingPlan] = useState(false);
   const [rtLoadingPlan, setRtLoadingPlan] = useState(false);
   const [simLoadingPlan, setSimLoadingPlan] = useState(false);
-  const [uuid] = useState(
-    new Date()
-      .toISOString()
-      .substring(0, 16)
-      .replaceAll("-", "")
-      .replace(":", ""),
-  );
 
   return (
     <GlobalStateContext.Provider
@@ -151,7 +143,6 @@ export default function GlobalStateProvider({
         setRtLoadingPlan,
         simLoadingPlan,
         setSimLoadingPlan,
-        uuid,
         fwhm,
         setFwhm,
         airmass,

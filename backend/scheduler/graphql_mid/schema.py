@@ -3,6 +3,7 @@
 import asyncio
 from typing import AsyncGenerator, Dict, Optional
 from datetime import date, datetime, UTC
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -45,6 +46,7 @@ from .types import (
     Version,
     SRunSummary,
     NewPlansRT,
+    NightPlansResponse,
     NightPlansResponseRT,
     NightTimesResponse,
     SiteNight,
@@ -125,23 +127,33 @@ def sync_rt_schedule(
 
 active_subscriptions: Dict[str, asyncio.Queue] = {}
 
-_schedule_tasks: set = set()
 
+def _scheduler_params(new_schedule_input: CreateNewScheduleInput) -> SchedulerParameters:
+    """The SchedulerParameters of a run requested through runSchedule."""
+    start = datetime.fromisoformat(new_schedule_input.start_time).replace(tzinfo=ZoneInfo("UTC"))
+    end = datetime.fromisoformat(new_schedule_input.end_time).replace(tzinfo=ZoneInfo("UTC"))
 
-async def _run_schedule_and_publish(schedule_id: str, params: SchedulerParameters) -> None:
-    """Run the validation schedule off-loop and publish the outcome (plans or
-    a NightPlansError) to every subscriber of schedule_id."""
-    try:
-        result = await asyncio.to_thread(sync_schedule, params)
-    except Exception as e:
-        _logger.exception(f"Validation schedule for '{schedule_id}' failed.")
-        result = NightPlansError(error=str(e))
+    ranker_params = RankerParameters(
+        new_schedule_input.thesis_factor,
+        new_schedule_input.power,
+        new_schedule_input.met_power,
+        new_schedule_input.vis_power,
+        new_schedule_input.wha_power,
+        new_schedule_input.air_power,
+    )
+    programs_list = new_schedule_input.programs or None
 
-    queues = plan_response_subscribers.get(schedule_id, set())
-    if not queues:
-        _logger.warning(f"Schedule '{schedule_id}' finished but has no subscribers; result dropped.")
-    for q in queues:
-        await q.put(result)
+    return SchedulerParameters(
+        start,
+        end,
+        new_schedule_input.sites,
+        new_schedule_input.mode,
+        ranker_params,
+        new_schedule_input.semester_visibility,
+        new_schedule_input.num_nights_to_schedule,
+        programs_list,
+        ranker=new_schedule_input.ranker,
+    )
 
 
 @strawberry.type
@@ -149,47 +161,6 @@ class Query:
     @strawberry.field
     def version(self) -> Version:
         return Version(version=get_app_version(), changelog=[])
-
-    @strawberry.field
-    async def schedule(
-        self, info: strawberry.Info, schedule_id: str, new_schedule_input: CreateNewScheduleInput
-    ) -> str:
-        schedule_id_var.set(schedule_id)
-
-        start = datetime.fromisoformat(new_schedule_input.start_time).replace(tzinfo=ZoneInfo("UTC"))
-        end = datetime.fromisoformat(new_schedule_input.end_time).replace(tzinfo=ZoneInfo("UTC"))
-
-        ranker_params = RankerParameters(
-            new_schedule_input.thesis_factor,
-            new_schedule_input.power,
-            new_schedule_input.met_power,
-            new_schedule_input.vis_power,
-            new_schedule_input.wha_power,
-            new_schedule_input.air_power,
-        )
-        programs_list = None
-        if new_schedule_input.programs:
-            if len(new_schedule_input.programs) > 0:
-                programs_list = new_schedule_input.programs
-
-        params = SchedulerParameters(
-            start,
-            end,
-            new_schedule_input.sites,
-            new_schedule_input.mode,
-            ranker_params,
-            new_schedule_input.semester_visibility,
-            new_schedule_input.num_nights_to_schedule,
-            programs_list,
-            ranker=new_schedule_input.ranker,
-        )
-
-        task = asyncio.create_task(_run_schedule_and_publish(schedule_id, params))
-        _schedule_tasks.add(task)
-        task.add_done_callback(_schedule_tasks.discard)
-
-        _logger.info(f"Scheduling run started for: {schedule_id} (requested by {_requester(info)})\n{params}")
-        return f'Plan is on the queue! for {schedule_id}'
 
     @strawberry.field
     async def schedule_v2(self, info: strawberry.Info) -> str:
@@ -385,6 +356,39 @@ class Query:
 
 @strawberry.type
 class Subscription:
+    @strawberry.subscription
+    async def run_schedule(
+        self, info: strawberry.Info, new_schedule_input: CreateNewScheduleInput
+    ) -> AsyncGenerator[NightPlansResponse, None]:
+        """
+        Run a schedule (the Validation tab's runs) and send its plans, or a
+        NightPlansError, to this subscription alone. The run belongs to the
+        connection that asked for it, so concurrent users never get each other's
+        plans and no id has to be agreed on beforehand. Ending the subscription
+        stops waiting for the run; the computation itself cannot be interrupted
+        and finishes in its thread.
+        """
+        # Names the run in the logs and telemetry; copied into the run's thread.
+        run_id = uuid4().hex[:12]
+        schedule_id_var.set(run_id)
+        try:
+            params = _scheduler_params(new_schedule_input)
+        except Exception as e:
+            _logger.warning(f"Rejected schedule run {run_id}: {e}")
+            yield NightPlansError(error=str(e))
+            return
+
+        _logger.info(f"Scheduling run {run_id} started (requested by {_requester(info)})\n{params}")
+        try:
+            result = await asyncio.to_thread(sync_schedule, params)
+        except asyncio.CancelledError:
+            _logger.info(f"Schedule run {run_id} abandoned: its subscriber left.")
+            raise
+        except Exception as e:
+            _logger.exception(f"Schedule run {run_id} failed.")
+            result = NightPlansError(error=str(e))
+        yield result
+
     @strawberry.subscription
     async def queue_schedule(self, schedule_id: str) -> AsyncGenerator[NightPlansResponseRT, None]:
         if schedule_id not in plan_response_subscribers:

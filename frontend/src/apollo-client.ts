@@ -56,6 +56,9 @@ function createWsLink(
   clientName: string,
   connectedVar?: ReactiveVar<boolean>,
   authenticated = true,
+  // Lazy sockets only open while a subscription runs, so their badge reads
+  // offline in between.
+  lazy = true,
 ) {
   return new GraphQLWsLink(
     createClient({
@@ -63,6 +66,7 @@ function createWsLink(
         url.pathname
       }`,
       keepAlive: 10000,
+      lazy,
       // Read on every (re)connect, so a refreshed token is used from then on.
       connectionParams: () => (authenticated ? bearer() : {}),
       retryAttempts: Infinity,
@@ -114,10 +118,14 @@ const wsSimulationWeatherLink = createWsLink(
   isSimulationWeatherConnectedVar,
   false,
 );
+// Its only subscription is a validation run, so a lazy socket would show the
+// Validation tab offline whenever no run is in flight.
 const wsSchedulerLink = createWsLink(
   SCHEDULER_API_URL,
   "Scheduler",
   isSchedulerConnectedVar,
+  true,
+  false,
 );
 const wsRealtimeLink = createWsLink(
   REALTIME_API_URL,
