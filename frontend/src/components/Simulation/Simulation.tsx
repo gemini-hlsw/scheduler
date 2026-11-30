@@ -8,8 +8,7 @@ import WeatherConditions from "../WeatherConditions/WeatherConditions";
 import { DisplayWeather } from "../WeatherConditions/DisplayWeather";
 import ReviewedResult from "../Operation/ReviewedResult";
 import { cn } from "@/lib/utils";
-import OnDemandControl from "../ControlPanel/OnDemandControl";
-import BuildParameters from "../BuildParameters/BuildParameters";
+import SimulationBuildParameters from "./SimulationBuildParameters";
 
 // Same panels as Operation, plus what only makes sense off the real night:
 // replaying it from evening twilight and picking another visibility range.
@@ -20,10 +19,9 @@ export function Simulation() {
   return (
     <RealtimeBackendContext.Provider value={SIMULATION_BACKEND}>
       <div className="flex flex-col gap-2">
-        <OnDemandControl />
         <div className="flex flex-row md:flex-row w-full gap-2">
           <div className={cn("grow flex gap-2 flex-row")}>
-            <BuildParameters vertical={true} />
+            <SimulationBuildParameters />
             <WeatherConditions vertical={true} updateButton={true} />
             <DisplayWeather />
           </div>
