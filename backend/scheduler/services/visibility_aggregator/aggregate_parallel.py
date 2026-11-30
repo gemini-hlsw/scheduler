@@ -141,6 +141,7 @@ async def _ensure_targets(
     """
     async with session_scope() as session:
         repo = Calculator(session).target_repo
+        await repo.lock_registration()
         found = await repo.get_by_names(list(payloads))
         created = 0
         for name, payload in payloads.items():

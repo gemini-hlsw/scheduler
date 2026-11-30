@@ -321,6 +321,11 @@ async def calculate_and_store_visibility(
             target = await calc.target_repo.get_by_name(payload.name)
             target_existed = target is not None
             if target is None:
+                # Under the registration lock, so a target another transaction is
+                # creating is found instead of created twice.
+                await calc.target_repo.lock_registration()
+                target = await calc.target_repo.get_by_name(payload.name)
+            if target is None:
                 target = await calc.target_repo.create(
                     name=payload.name,
                     is_sidereal=payload.is_sidereal,

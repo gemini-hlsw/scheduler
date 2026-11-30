@@ -446,7 +446,9 @@ class Calculator:
 
         # One IN-clause query for the whole batch instead of one get_by_name
         # per target; created targets are added below so a duplicate name
-        # later in the same batch is still caught.
+        # later in the same batch is still caught. Under the registration lock,
+        # so a concurrent caller's targets are seen rather than created again.
+        await self.target_repo.lock_registration()
         existing_by_name = await self.target_repo.get_by_names([t.name for t in targets])
 
         for target_data in targets:

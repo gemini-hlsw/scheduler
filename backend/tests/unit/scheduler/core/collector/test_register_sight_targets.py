@@ -32,9 +32,18 @@ def _collector(monkeypatch) -> Collector:
     return obj
 
 
-def _calc(known: set[str]):
+def _calc(known: set[str], registered_meanwhile: frozenset[str] = frozenset()):
+    """A Calculator mock. Targets in registered_meanwhile are committed by another run while this one waits for
+    the registration lock, so only lookups made after taking the lock find them."""
     calc = MagicMock()
-    calc.target_repo.get_by_names = AsyncMock(side_effect=lambda names: {n: object() for n in names if n in known})
+    locked = []
+
+    async def get_by_names(names):
+        visible = known | (registered_meanwhile if locked else set())
+        return {n: object() for n in names if n in visible}
+
+    calc.target_repo.get_by_names = AsyncMock(side_effect=get_by_names)
+    calc.target_repo.lock_registration = AsyncMock(side_effect=lambda: locked.append(True))
     calc.create_targets_bulk = AsyncMock(
         side_effect=lambda targets, *_: BulkTargetCreateResponse(created=len(targets), failed=0, targets=[])
     )
@@ -53,6 +62,31 @@ async def test_registers_only_the_unknown_targets_once_each(monkeypatch):
     targets, start, end, site_ids = calc.create_targets_bulk.await_args.args
     assert sorted(t.name for t in targets) == ["new-a", "new-b"]
     assert (start, end, site_ids) == (START, END, ["GN", "GS"])
+    calc.target_repo.lock_registration.assert_awaited_once()
+    calc.session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_targets_registered_by_a_concurrent_run_are_not_created_again(monkeypatch):
+    """Both runs found new-a missing; the other one registered it while this one waited for the lock."""
+    obj = _collector(monkeypatch)
+    calc = _calc(known=set(), registered_meanwhile=frozenset({"new-a"}))
+
+    await obj._register_sight_targets(calc, [_observation("new-a"), _observation("new-b")], START, END)
+
+    targets = calc.create_targets_bulk.await_args.args[0]
+    assert [t.name for t in targets] == ["new-b"]
+
+
+@pytest.mark.asyncio
+async def test_lock_is_released_when_a_concurrent_run_registered_every_target(monkeypatch):
+    obj = _collector(monkeypatch)
+    calc = _calc(known=set(), registered_meanwhile=frozenset({"new-a"}))
+
+    await obj._register_sight_targets(calc, [_observation("new-a")], START, END)
+
+    calc.create_targets_bulk.assert_not_awaited()
+    # The commit ends the transaction, which releases the lock.
     calc.session.commit.assert_awaited_once()
 
 
@@ -63,5 +97,6 @@ async def test_nothing_is_written_when_sight_knows_every_target(monkeypatch):
 
     await obj._register_sight_targets(calc, [_observation("a"), _observation("b")], START, END)
 
+    calc.target_repo.lock_registration.assert_not_awaited()
     calc.create_targets_bulk.assert_not_awaited()
     calc.session.commit.assert_not_awaited()

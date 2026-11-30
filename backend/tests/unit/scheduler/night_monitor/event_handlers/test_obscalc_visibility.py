@@ -267,6 +267,7 @@ async def test_calculate_and_store_visibility_invokes_calculator():
     mock_calc = MagicMock()
     # New target: get_by_name returns None, so create is called.
     mock_calc.target_repo.get_by_name = AsyncMock(return_value=None)
+    mock_calc.target_repo.lock_registration = AsyncMock()
     mock_calc.target_repo.create = AsyncMock()
     mock_calc.store_missing_visibility = AsyncMock(return_value={"stored": 5, "nights": 5, "already_present": 0})
 
@@ -277,6 +278,7 @@ async def test_calculate_and_store_visibility_invokes_calculator():
     with patch.object(ov, "session_scope", fake_scope), patch.object(ov, "Calculator", return_value=mock_calc):
         result = await ov.calculate_and_store_visibility(value, observation_id="GS-2025A-Q-101-23", site_key="GS")
 
+    mock_calc.target_repo.lock_registration.assert_awaited_once()
     mock_calc.target_repo.create.assert_awaited_once()
     mock_calc.store_missing_visibility.assert_awaited_once()
     req_list = mock_calc.store_missing_visibility.await_args.args[0]
@@ -286,6 +288,30 @@ async def test_calculate_and_store_visibility_invokes_calculator():
     assert result["stored"] == 5
     assert result["target_existed"] is False
     assert "elapsed_seconds" in result
+
+
+@pytest.mark.asyncio
+async def test_calculate_and_store_visibility_uses_a_target_created_while_waiting_for_the_lock():
+    """Another transaction created the target while this one waited for the lock: it is used, not duplicated."""
+    value = _value(
+        asterism=[_asterism("M42", sidereal=_sidereal())],
+        air_mass=_airmass(1.0, 2.0),
+    )
+    mock_calc = MagicMock()
+    mock_calc.target_repo.get_by_name = AsyncMock(side_effect=[None, MagicMock()])
+    mock_calc.target_repo.lock_registration = AsyncMock()
+    mock_calc.target_repo.create = AsyncMock()
+    mock_calc.store_missing_visibility = AsyncMock(return_value={"stored": 0, "nights": 5, "already_present": 5})
+
+    @asynccontextmanager
+    async def fake_scope():
+        yield MagicMock()
+
+    with patch.object(ov, "session_scope", fake_scope), patch.object(ov, "Calculator", return_value=mock_calc):
+        await ov.calculate_and_store_visibility(value, observation_id="GS-2025A-Q-101-23", site_key="GS")
+
+    mock_calc.target_repo.lock_registration.assert_awaited_once()
+    mock_calc.target_repo.create.assert_not_called()
 
 
 @pytest.mark.asyncio

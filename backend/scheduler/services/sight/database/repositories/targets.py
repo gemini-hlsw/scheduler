@@ -2,17 +2,32 @@ from collections import Counter
 from datetime import datetime
 from typing import Sequence
 
-from sqlalchemy import select, func
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import MultipleResultsFound
 
 from scheduler.services.sight.database.models import Target
 from scheduler.services.sight.database.repositories.base import BaseRepository
 
 
+# Advisory lock key held by every transaction that creates targets (any fixed bigint works,
+# as long as all of them use the same one).
+_REGISTRATION_LOCK_KEY = 0x5167_7461_7267
+
+
 class TargetRepository(BaseRepository[Target]):
     """Repository for Target operations."""
 
     model = Target
+
+    async def lock_registration(self) -> None:
+        """Wait until no other transaction is creating targets, and hold that until this one ends.
+
+        ``targets.name`` is not unique, so two transactions that both find a name missing would
+        each insert it. Take this before looking up which targets are missing: a transaction
+        waiting here sees the targets the previous one committed. Released on commit or
+        rollback; taking it again in the same transaction does not block.
+        """
+        await self.session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _REGISTRATION_LOCK_KEY})
 
     async def get_by_name(self, name: str) -> Target | None:
         """Get target by name."""
