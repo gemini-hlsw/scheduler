@@ -1,0 +1,1 @@
+Plans no longer come out empty when Sight does not know an observation's target (for example, the 2018 programs of a validation run): the target is added to Sight with its data for the run's nights before visibility is read. Repeated validation runs also no longer alternate between empty plans and an "Event loop is closed" error.

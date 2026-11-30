@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from datetime import date, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,6 +32,8 @@ from .models import (
     PrecalculatedVisibilityResult,
 )
 from .constants import SITE_KEY_TO_ID, SITE_ID_TO_KEY
+
+_logger = logging.getLogger(__name__)
 
 
 class Calculator:
@@ -78,6 +81,12 @@ class Calculator:
             targets_by_name = await self.target_repo.get_by_names(list(target_names))
 
         target_ids = set(t.id for t in targets_by_name.values())
+        unknown = {r.target_name for r in requests} - set(targets_by_name)
+        if unknown:
+            _logger.warning(
+                f'{len(unknown)} targets are not in Sight on {night_date}; their observations are '
+                f'left out as not visible: {sorted(unknown)[:10]}{" ..." if len(unknown) > 10 else ""}'
+            )
 
         await self._ensure_night_events(site_ids, night_date)
         await self._ensure_stage1_data(target_ids, site_ids, night_date)
@@ -249,6 +258,24 @@ class Calculator:
             par_ang=arrays.par_ang,
             target_updated_at=target.updated_at,
         )
+
+    def _stage1_rows_for_range(
+        self,
+        target: Target,
+        sites: dict[int, Site],
+        site_ids: set[int],
+        night_events: dict[tuple[int, date], NightEvent],
+        start_date: date,
+        end_date: date,
+    ) -> list[dict]:
+        """Stage 1 rows for one target, every site in site_ids and every night from start_date to end_date."""
+        rows = []
+        current_date = start_date
+        while current_date <= end_date:
+            for site_id in site_ids:
+                rows.append(self._stage1_row(target, sites[site_id], night_events[(site_id, current_date)]))
+            current_date += timedelta(days=1)
+        return rows
 
     async def _calculate_and_store_stage1(
         self,
@@ -454,13 +481,11 @@ class Calculator:
                 # Compute Stage 1 for the whole date range, then insert the
                 # rows in one bulk flush: the target was just created, so no
                 # existing rows need the per-night upsert existence check.
-                rows = []
-                current_date = start_date
-                while current_date <= end_date:
-                    for site_id in site_id_ints:
-                        site = sites[site_id]
-                        rows.append(self._stage1_row(target, site, night_events[(site_id, current_date)]))
-                    current_date += timedelta(days=1)
+                # The computation is CPU bound (and Horizons bound for non-sidereal
+                # targets), so it runs off the loop, which may be the server's.
+                rows = await asyncio.to_thread(
+                    self._stage1_rows_for_range, target, sites, site_id_ints, night_events, start_date, end_date
+                )
                 await self.target_data_repo.create_many(rows)
 
                 created_targets.append(TargetResponse.model_validate(target))

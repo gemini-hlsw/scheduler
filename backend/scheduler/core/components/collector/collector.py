@@ -48,7 +48,7 @@ from scheduler.services.resource import ResourceService
 from scheduler.services.sight.calculator.calculator import Calculator
 from scheduler.services.sight.calculator.constants import SITE_KEY_TO_ID
 from scheduler.services.sight.calculator.models import ObservationRequest
-from scheduler.services.sight.database.connection import session_scope
+from scheduler.services.sight.database.connection import run_db_sync, session_scope
 from scheduler.services.telemetry import timed
 from scheduler.services.telemetry.perf import record_sight_fallback, timed_function
 from scheduler.services.sight.calculations.night_events import calculate_night_events_for_night
@@ -57,6 +57,7 @@ from scheduler.services.sight.calculations.stage2 import calculate_visibility as
 from scheduler.services.sight.calculations.arrays import unpack_array
 from scheduler.services.sight._temporary.lucupy_adapters import (
     site_shim,
+    target_create,
     target_shim,
     stage2_constraints,
 )
@@ -978,11 +979,11 @@ class Collector(SchedulerComponent):
     ) -> None:
         """Load visibility data from the Sight service (sync entry point).
 
-        Bridges to the async Calculator via ``asyncio.run`` so it composes with
+        Bridges to the async Calculator via ``run_db_sync`` so it composes with
         the synchronous ``load_programs`` pipeline. The async pipeline must use
         ``_async_load_visibility_from_sight`` instead (no nested event loop).
         """
-        per_night = asyncio.run(self._fetch_sight_data(filtered_observations, *self._sight_date_args()))
+        per_night = run_db_sync(self._fetch_sight_data(filtered_observations, *self._sight_date_args()))
         self._apply_sight_visibility(filtered_observations, per_night)
 
     async def _async_load_visibility_locally(
@@ -1105,6 +1106,9 @@ class Collector(SchedulerComponent):
         """Issue all required Sight Calculator queries inside one DB session."""
         async with session_scope() as session:
             calc = Calculator(session)
+            await self._register_sight_targets(
+                calc, (o for observations in filtered_observations.values() for o in observations), start_date, end_date
+            )
             visibility = await self._query_sight_visibility(calc, filtered_observations)
             return await self._fetch_sight_stage1(
                 calc, filtered_observations, visibility, start_date, end_date, site_ids
@@ -1132,6 +1136,7 @@ class Collector(SchedulerComponent):
         scheduled_nights, remaining_nights = self._split_nights()
         async with session_scope() as session:
             calc = Calculator(session)
+            await self._register_sight_targets(calc, (o for _p, o in parsed_observations), start_date, end_date)
 
             filtered_observations = await asyncio.to_thread(
                 self._filter_nights, parsed_observations, nc, scheduled_nights
@@ -1150,6 +1155,42 @@ class Collector(SchedulerComponent):
                 calc, filtered_observations, visibility, start_date, end_date, site_ids
             )
         return filtered_observations, per_night
+
+    async def _register_sight_targets(
+        self,
+        calc: Calculator,
+        observations: Iterable[Observation],
+        start_date,
+        end_date,
+    ) -> None:
+        """Add to Sight the base targets of these observations that it does not have yet.
+
+        Sight only knows the targets its aggregator registered, and leaves out as not visible
+        every observation whose target it does not know (e.g. the OCS programs of a validation
+        run). Each new target gets its Stage 1 data for the run's nights, and is committed at
+        once so later runs over the same nights read it instead of computing it again.
+        """
+        payloads = {}
+        for obs in observations:
+            payload = target_create(obs.base_target())
+            if payload is not None:
+                payloads.setdefault(payload.name, payload)
+        if not payloads:
+            return
+        known = await calc.target_repo.get_by_names(list(payloads))
+        missing = [payload for name, payload in payloads.items() if name not in known]
+        if not missing:
+            return
+
+        _logger.info(f'Registering {len(missing)} targets in Sight for {start_date}..{end_date}.')
+        with timed('collector.sight_register_targets') as registration:
+            response = await calc.create_targets_bulk(
+                missing, start_date, end_date, sorted({s.name for s in self.sites})
+            )
+            await calc.session.commit()
+        _logger.info(f'Registered {response.created}/{len(missing)} targets in Sight in {registration.elapsed:.1f}s.')
+        if response.errors:
+            _logger.warning(f'Sight could not register {response.failed} targets: {response.errors[:10]}')
 
     async def _query_sight_visibility(
         self,

@@ -1,9 +1,11 @@
+import asyncio
 import json
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Coroutine
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Any, TypeVar
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import (
@@ -35,6 +37,11 @@ def _jsonb_serializer(value) -> str:
 
 _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
+# The loop the engine was created on. asyncpg connections belong to the loop that
+# opened them, so the pooled connections may only be used from this loop.
+_engine_loop: asyncio.AbstractEventLoop | None = None
+
+_T = TypeVar("_T")
 
 
 async def init_db_engine() -> None:
@@ -44,7 +51,7 @@ async def init_db_engine() -> None:
     scripts that don't touch the DB succeed. Any subsequent ``session_scope``
     call will raise the deferred ``RuntimeError`` instead.
     """
-    global _engine, _session_factory
+    global _engine, _session_factory, _engine_loop
     if _engine is not None:
         return
     settings = get_db_settings()
@@ -73,15 +80,49 @@ async def init_db_engine() -> None:
         expire_on_commit=False,
         autoflush=False,
     )
+    _engine_loop = asyncio.get_running_loop()
 
 
 async def dispose_engine() -> None:
     """Dispose the engine and clear the singleton state."""
-    global _engine, _session_factory
+    global _engine, _session_factory, _engine_loop
     if _engine is not None:
         await _engine.dispose()
     _engine = None
     _session_factory = None
+    _engine_loop = None
+
+
+def run_db_sync(coro: Coroutine[Any, Any, _T]) -> _T:
+    """Run a coroutine that uses the DB from synchronous code, and return its result.
+
+    ``asyncio.run`` cannot be used for this on its own: it opens connections on a
+    throwaway loop, they go back to the shared pool when it ends, and the next caller
+    that gets one fails with "Event loop is closed".
+
+    When the engine's loop is running in another thread (the server, where the sync
+    scheduler runs in a worker thread), the coroutine runs on that loop. Otherwise
+    (scripts) it runs on a new loop, and the pool is emptied before that loop closes.
+    Must not be called from a thread whose loop is running.
+    """
+    loop = _engine_loop
+    if loop is not None and loop.is_running():
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is not loop:
+            return asyncio.run_coroutine_threadsafe(coro, loop).result()
+    return asyncio.run(_run_and_release_connections(coro))
+
+
+async def _run_and_release_connections(coro: Coroutine[Any, Any, _T]) -> _T:
+    try:
+        return await coro
+    finally:
+        # Close the connections this loop opened before it closes. The engine stays usable.
+        if _engine is not None:
+            await _engine.dispose()
 
 
 @asynccontextmanager
