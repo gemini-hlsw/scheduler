@@ -49,8 +49,8 @@ class SimResourceService(FileBasedResourceService):
             self.load_files(
                 site,
                 f'GMOS{suffix}_fpu_barcode.txt',
-                f'GMOS{suffix}_FPUr202407.txt',
-                f'GMOS{suffix}_GRAT202407.txt',
+                f'GMOS{suffix}_FPU.txt',
+                f'GMOS{suffix}_GRAT.txt',
                 f'G{suffix}_faults.txt',
                 f'G{suffix}_engtasks.txt',
                 f'G{suffix}_weather_loss.txt',

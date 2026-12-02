@@ -5,7 +5,7 @@ import asyncio
 from typing import Dict, Optional
 
 from scheduler.config import config
-from scheduler.core.builder.modes import is_operation
+from scheduler.core.builder import modes
 from scheduler.services.logger_factory import create_logger
 from scheduler.orchestration.scheduler_process import SchedulerProcess
 from scheduler.engine import SchedulerParameters
@@ -61,7 +61,8 @@ class ProcessManager:
         # Add the process without parameters as those should be setup separately
         from lucupy.minimodel import ALL_SITES
 
-        params = default_operation_parameters()
+        # The server's mode decides how the process behaves (see RealtimeProfile).
+        params = default_operation_parameters(mode=modes.app_mode)
 
         if config.app.external_ephemerides:
             for site in ALL_SITES:
@@ -76,18 +77,18 @@ class ProcessManager:
         return self.operation_process_id
 
     def get_operation_process(self) -> Optional[SchedulerProcess]:
-        """The operation SchedulerProcess.
+        """The real-time SchedulerProcess the UI drives (operation or simulation).
 
-        In OPERATION mode the process must exist, so a missing one raises
-        RuntimeError. In every other mode None is a normal answer.
+        In OPERATION and SIMULATION mode the process must exist, so a missing one
+        raises RuntimeError. In VALIDATION mode None is a normal answer.
         """
         process = (
             self.active_processes.get(self.operation_process_id) if self.operation_process_id is not None else None
         )
-        if process is None and is_operation:
+        if process is None and modes.app_mode in modes.REALTIME_MODES:
             raise RuntimeError(
                 "Operation process is not available: the scheduler "
-                "is in OPERATION mode but no operation process is running."
+                f"is in {modes.app_mode.name} mode but no operation process is running."
             )
         return process
 
@@ -99,10 +100,11 @@ class ProcessManager:
         """
         Start the process manager and monitor all scheduler processes.
 
-        If in operation mode, start a single scheduler process with the current time as start.
+        In operation and simulation mode, start a single real-time scheduler process with the
+        current time as start. Both use the id "operation", which the UI subscribes to.
         Otherwise, listen for new scheduler process requests from the scheduler_process_queue.
         """
-        if is_operation:
+        if modes.app_mode in modes.REALTIME_MODES:
             await self.set_operation_process("operation")
         else:
             # Start new_process_queue check

@@ -9,10 +9,10 @@ from typing import FrozenSet, List, Optional
 from uuid import uuid4
 import traceback
 import numpy as np
-from .params import SchedulerParameters, build_params_store, default_operation_parameters
+from .params import BuildParameters, SchedulerParameters, build_params_store, default_operation_parameters
 from scheduler.core.scp.scp import SCP
-from scheduler.core.builder.modes import dispatch_with, is_operation
-from scheduler.core.builder import Blueprints, SimulationBuilder
+from scheduler.core.builder.modes import RealtimeProfile, dispatch_with, realtime_profile
+from scheduler.core.builder import Blueprints, GppBuilder
 from scheduler.core.sources import Sources
 from scheduler.services import logger_factory
 from scheduler.services.telemetry import timed
@@ -63,13 +63,14 @@ class EngineRT:
     def __init__(
         self,
         params: SchedulerParameters,
-        scheduler_queue: SchedulerQueue,
+        scheduler_queue: Optional[SchedulerQueue],
         process_id: str,
         weather_source: WeatherEventSource,
         nightly_timeline_store: NightlyTimelineStore,
         event_history: Optional[EventHistory] = None,
         plan_status: Optional[PlanStatusTracker] = None,
         plan_archive: Optional[PlanArchive] = None,
+        build_params: Optional[BuildParameters] = None,
     ):
         """
         Initializes the EngineRT with the given parameters.
@@ -87,6 +88,9 @@ class EngineRT:
                 a plan, for every UI. A private one is used if not given.
             plan_archive (Optional[PlanArchive]): Where every generated plan is stored, with the
                 event that triggered it. One writing to the Sight DB is used if not given.
+            build_params (Optional[BuildParameters]): This engine's own build parameters, for a
+                one-off run. If not given, the server's shared ones (build_params_store) are read
+                at every plan, as the operation process does.
         """
         _logger.debug("Initializing real-time engine...")
         self.params = params
@@ -104,6 +108,18 @@ class EngineRT:
         self.plan_archive = plan_archive if plan_archive is not None else PlanArchive()
         # A plan computed while another one is in effect waits here for decide_plan.
         self.proposal: Optional[PlanProposal] = None
+        self._own_build_params = build_params
+
+    async def _build_params(self) -> BuildParameters:
+        """The build parameters of the next plan: this engine's own, or the server's shared ones."""
+        if self._own_build_params is not None:
+            return self._own_build_params
+        return await build_params_store.get()
+
+    @property
+    def profile(self) -> RealtimeProfile:
+        """How this process behaves: operation and simulation differ only through this."""
+        return realtime_profile(self.params.mode)
 
     def _refresh_default_night(self, build_params) -> None:
         """
@@ -143,11 +159,11 @@ class EngineRT:
         Also initialize both the Event Queue , both needed for the scheduling process.
         """
         # Create builder based in the mode to create SCP
-        builder = dispatch_with(self.sources, None)
-        if not isinstance(builder, SimulationBuilder):
-            raise RuntimeError("Builder must be Simulation to use async build method.")
+        builder = dispatch_with(self.sources, None, self.params.mode)
+        if not isinstance(builder, GppBuilder):
+            raise RuntimeError("Builder must be a GppBuilder (operation or simulation) to use async build method.")
 
-        build_params = await build_params_store.get()
+        build_params = await self._build_params()
         self._refresh_default_night(build_params)
         night_times = build_params.get_night_times()
         _logger.info(
@@ -195,7 +211,7 @@ class EngineRT:
         _logger.info("SCP successfully built.")
 
     async def clear_timelines_if_needed(self) -> None:
-        build_params = await build_params_store.get()
+        build_params = await self._build_params()
         if self.last_run_date != build_params.visibility_start or self.last_program_list != build_params.program_list:
             async with self.nightly_timeline_store.mutate() as nightly_timeline:
                 nightly_timeline.reset()
@@ -228,16 +244,15 @@ class EngineRT:
             self.scp.selector.update_site_variant(Site[site_state["site"]], initial_variant)
         _logger.info("Initial weather variants successfully updated.")
 
-    @staticmethod
-    def triggers_plan(event: Event) -> bool:
+    def triggers_plan(self, event: Event) -> bool:
         """
         Whether an event gets a new plan computed.
 
-        In operation, for now, only an operator asking for one does: weather, ODB, resource,
-        twilight and idle events are still received and recorded, but leave the plan alone.
-        Simulation replays the night through its twilight events, so every event plans there.
+        With ``profile.plan_only_on_request`` (operation, for now) only an operator asking for
+        one does: weather, ODB, resource, twilight and idle events are still received and
+        recorded, but leave the plan alone. Otherwise every event plans.
         """
-        if not is_operation:
+        if not self.profile.plan_only_on_request:
             return True
         return EngineRT.is_user_request(event)
 
@@ -523,7 +538,7 @@ class EngineRT:
                         await self.nightly_timeline_store.reset()
                         last_plan_responses.pop(self.process_id, None)
                         self._expire_proposal()
-                        if is_operation:
+                        if self.profile.continue_after_night_end:
                             # The NightTracker has already moved on to the next night, so keep
                             # consuming its events instead of leaving it unplanned.
                             _logger.info("Night end event received, waiting for the next night.")

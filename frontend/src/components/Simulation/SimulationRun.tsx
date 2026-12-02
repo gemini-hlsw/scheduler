@@ -1,0 +1,201 @@
+import { useContext, useMemo, useState } from "react";
+import {
+  ObservableSubscription,
+  useApolloClient,
+  useQuery,
+} from "@apollo/client";
+import { toast } from "sonner";
+import { addDays } from "date-fns/addDays";
+import { type DateRange } from "react-day-picker";
+import { cn } from "@/lib/utils";
+import { getDefaultDate } from "@/helpers/defaultDate";
+import { toDateOnlyString, toUtcIsoString } from "@/helpers/utcTime";
+import { GlobalStateContext } from "../GlobalState/GlobalState";
+import { SIMULATION_BACKEND } from "../GlobalState/RealtimeBackend";
+import { runScheduleSubscription } from "../Validation/query";
+import { getProgramList } from "../BuildParameters/query";
+import { RunButton } from "../ControlPanel/RunButton";
+import { VisibilityRange } from "../ControlPanel/VisibilityRange";
+import { ProgramSelectorDialog } from "../ControlPanel/ProgramSelectorDialog";
+import SummaryTable from "../SummaryTable/SummaryTable";
+import Results from "../Results/Results";
+import { RunSummary } from "../../types";
+
+const { clientName, tab } = SIMULATION_BACKEND;
+
+// The run in flight. Kept outside the component so switching tabs does not
+// abandon it (its plans land in the global state); a new run replaces it.
+let currentRun: ObservableSubscription | null = null;
+
+function showRunError(message: string) {
+  toast.error(message, {
+    closeButton: true,
+    duration: Infinity,
+    toasterId: tab,
+  });
+}
+
+/**
+ * Controls of a one-off simulation run: the operation pipeline (EngineRT on GPP
+ * data, SIM services) planning the night of the visibility start for both
+ * sites, as "generate plan" does, but computed for this user alone, like a
+ * validation run, so it does not touch the process's plan or anyone else's run.
+ */
+export function SimulationRunControls() {
+  const { setSimRunPlans, setSimRunSummary, simRunLoading, setSimRunLoading } =
+    useContext(GlobalStateContext);
+  const client = useApolloClient();
+
+  const defaultDate = getDefaultDate(false);
+  const [date, setDate] = useState<DateRange | undefined>({
+    from: defaultDate,
+    to: addDays(defaultDate, 10),
+  });
+  // This run's own selection: unlike the build parameters' one, it is not
+  // shared with other browsers.
+  const [deselected, setDeselected] = useState<Set<string>>(new Set());
+
+  const {
+    data: programList,
+    loading: programsLoading,
+    refetch,
+  } = useQuery(getProgramList, {
+    variables: {
+      nightDate: date?.from ? toDateOnlyString(date.from) : null,
+    },
+    fetchPolicy: "no-cache",
+    context: { clientName },
+  });
+
+  const programs = useMemo(
+    () =>
+      (programList?.availablePrograms ?? []).map((p) => ({
+        label: p.refLabel,
+        id: p.id,
+        checked: !deselected.has(p.id),
+        disabled: false,
+      })),
+    [programList, deselected],
+  );
+  const selectedIds = programs.filter((p) => p.checked).map((p) => p.id);
+
+  function setPrograms(ids: string[], selected: boolean) {
+    setDeselected((prev) => {
+      const next = new Set(prev);
+      ids.forEach((id) => (selected ? next.delete(id) : next.add(id)));
+      return next;
+    });
+  }
+
+  function runPlan() {
+    if (!date?.from || !date?.to) return;
+    setSimRunLoading(true);
+    // Its plans would now overwrite the new run's.
+    currentRun?.unsubscribe();
+
+    function finish() {
+      setSimRunLoading(false);
+      run.unsubscribe();
+      if (currentRun === run) currentRun = null;
+    }
+
+    function clearPlans() {
+      setSimRunPlans([]);
+      setSimRunSummary({} as RunSummary);
+    }
+
+    // The run sends exactly one result: its plans or a NightPlansError.
+    const run = client
+      .subscribe({
+        query: runScheduleSubscription,
+        fetchPolicy: "no-cache",
+        context: { clientName },
+        variables: {
+          startTime: toUtcIsoString(date.from),
+          endTime: toUtcIsoString(date.to),
+          // The simulation server only accepts SIMULATION runs.
+          mode: "SIMULATION" as const,
+          // EngineRT plans one night for both sites, as in operation.
+          sites: "ALL_SITES",
+          numNightsToSchedule: 1,
+          semesterVisibility: false,
+          programs: selectedIds,
+        },
+      })
+      .subscribe({
+        next: ({ data, errors }) => {
+          const result = data?.runSchedule;
+          if (result?.__typename === "NewNightPlans") {
+            setSimRunPlans(result.nightPlans.nightTimeline);
+            setSimRunSummary(result.plansSummary);
+          } else if (result?.__typename === "NightPlansError") {
+            showRunError(result.error);
+            clearPlans();
+          } else {
+            showRunError(
+              errors?.[0]?.message ??
+                "Unknown type, probably due to a mismatch between server and UI versions",
+            );
+            clearPlans();
+          }
+          finish();
+        },
+        error: (error) => {
+          showRunError(error.message);
+          clearPlans();
+          finish();
+        },
+        // Closed without a result: the server went away mid-run.
+        complete: () => setSimRunLoading(false),
+      });
+    currentRun = run;
+  }
+
+  return (
+    <div
+      className={cn(
+        "border rounded-md flex flex-col gap-2 p-3",
+        "dark:bg-white/20 bg-black/10",
+      )}
+    >
+      <h1 className="font-bold">Simulation Run</h1>
+      <VisibilityRange date={date} setDate={setDate} vertical={true} />
+      <ProgramSelectorDialog
+        programs={programs}
+        setProgram={(id, selected) => setPrograms([id], selected)}
+        setPrograms={setPrograms}
+        resetPrograms={() => setDeselected(new Set())}
+        full={true}
+        loading={programsLoading}
+        onOpen={() => refetch()}
+      />
+      <RunButton
+        loadingPlan={simRunLoading}
+        run={runPlan}
+        // An empty program list reads as "every program" on the server, so
+        // never send one.
+        isRunDisabled={
+          !date?.from ||
+          !date?.to ||
+          programsLoading ||
+          selectedIds.length === 0
+        }
+        title="Run Simulation"
+        full={true}
+      />
+    </div>
+  );
+}
+
+/** The plans of the last one-off simulation run. */
+export function SimulationRunResults() {
+  const { simRunPlans, simRunSummary } = useContext(GlobalStateContext);
+  if (simRunPlans.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-2">
+      <h1 className="font-bold">Simulation Run Results</h1>
+      <SummaryTable plansSummary={simRunSummary} />
+      <Results plans={simRunPlans} />
+    </div>
+  );
+}

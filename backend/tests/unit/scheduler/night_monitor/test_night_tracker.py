@@ -21,7 +21,8 @@ _DATE = datetime(2026, 8, 26, tzinfo=UTC)
 
 
 def _tracker() -> NightTracker:
-    return NightTracker(_DATE, _SITES, AsyncMock())
+    # Not real time: start_tracking queues the events and returns instead of following the night.
+    return NightTracker(_DATE, _SITES, AsyncMock(), real_time_events=False)
 
 
 def test_construction_computes_nothing():

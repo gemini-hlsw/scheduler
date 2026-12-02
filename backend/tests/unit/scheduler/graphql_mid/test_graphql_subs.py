@@ -1,4 +1,5 @@
 import pytest
+from lucupy.minimodel import ALL_SITES
 
 
 RUN_SCHEDULE_SUB = """
@@ -82,13 +83,13 @@ async def test_schedule_sub(visibility_calculator_fixture, set_observatory_prope
     pass
 
 
-def _run_schedule_sub(extra_input: str = "") -> str:
+def _run_schedule_sub(extra_input: str = "", mode: str = "VALIDATION", sites: str = "GN") -> str:
     return f"""
         subscription RunSchedule {{
             runSchedule(newScheduleInput: {{startTime: "2018-10-21 08:00:00",
                                             endTime: "2018-10-24 08:00:00"
-                                            sites: "GN",
-                                            mode: VALIDATION,
+                                            sites: "{sites}",
+                                            mode: {mode},
                                             semesterVisibility: false,
                                             numNightsToSchedule: 1
                                             {extra_input}}}) {{
@@ -135,6 +136,104 @@ async def test_run_schedule_sends_the_plans_to_its_subscriber(set_observatory_pr
     assert params.num_nights_to_schedule == 1
     # No program list means every program, not an empty filter.
     assert params.programs_list is None
+
+
+@pytest.mark.asyncio
+async def test_a_simulation_run_uses_the_operation_pipeline(set_observatory_properties, scheduler_schema):
+    """A SIMULATION run is computed for its subscriber alone by a private EngineRT (the operation
+    pipeline), not by the batch Engine, and without the operation process: none exists here."""
+    from unittest.mock import AsyncMock, patch
+
+    from scheduler.core.builder.modes import SchedulerModes
+
+    with (
+        patch("scheduler.core.builder.modes.app_mode", SchedulerModes.SIMULATION),
+        patch("scheduler.graphql_mid.schema.sync_schedule") as batch,
+        patch("scheduler.graphql_mid.schema.run_simulation_plan", new=AsyncMock(return_value=_fake_plans())) as rt,
+    ):
+        result = await _first_result(scheduler_schema, _run_schedule_sub(mode="SIMULATION", sites="ALL_SITES"))
+
+    assert result.errors is None
+    assert result.data["runSchedule"]["__typename"] == "NewNightPlans"
+    batch.assert_not_called()
+    params = rt.call_args.args[0]
+    assert params.mode is SchedulerModes.SIMULATION
+    assert params.num_nights_to_schedule == 1
+    assert params.sites == ALL_SITES
+
+
+@pytest.mark.asyncio
+async def test_a_simulation_run_plans_one_night(set_observatory_properties, scheduler_schema):
+    """EngineRT plans one night, so asking a simulation run for more is refused, not cut short."""
+    from unittest.mock import AsyncMock, patch
+
+    from scheduler.core.builder.modes import SchedulerModes
+
+    query = _run_schedule_sub(mode="SIMULATION", sites="ALL_SITES").replace(
+        "numNightsToSchedule: 1", "numNightsToSchedule: 2"
+    )
+    with (
+        patch("scheduler.core.builder.modes.app_mode", SchedulerModes.SIMULATION),
+        patch("scheduler.graphql_mid.schema.run_simulation_plan", new=AsyncMock()) as rt,
+    ):
+        result = await _first_result(scheduler_schema, query)
+
+    assert result.data["runSchedule"]["__typename"] == "NightPlansError"
+    assert "one night" in result.data["runSchedule"]["error"]
+    rt.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sites", ["GN", "GS"])
+async def test_a_simulation_run_plans_both_sites(set_observatory_properties, scheduler_schema, sites):
+    """As in operation, a simulation plan always covers both sites, so a one-site run is refused."""
+    from unittest.mock import AsyncMock, patch
+
+    from scheduler.core.builder.modes import SchedulerModes
+
+    with (
+        patch("scheduler.core.builder.modes.app_mode", SchedulerModes.SIMULATION),
+        patch("scheduler.graphql_mid.schema.run_simulation_plan", new=AsyncMock()) as rt,
+    ):
+        result = await _first_result(scheduler_schema, _run_schedule_sub(mode="SIMULATION", sites=sites))
+
+    assert result.data["runSchedule"]["__typename"] == "NightPlansError"
+    assert "both sites" in result.data["runSchedule"]["error"]
+    rt.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "server_mode, run_mode",
+    [
+        ("VALIDATION", "SIMULATION"),
+        ("VALIDATION", "OPERATION"),
+        ("SIMULATION", "VALIDATION"),
+        ("SIMULATION", "OPERATION"),
+        ("OPERATION", "OPERATION"),
+        ("OPERATION", "VALIDATION"),
+        ("OPERATION", "SIMULATION"),
+    ],
+)
+async def test_a_server_refuses_runs_of_another_mode(
+    set_observatory_properties, scheduler_schema, server_mode, run_mode
+):
+    """A server only runs plans of its own mode; an OPERATION server runs none, its plans come
+    from the operation process."""
+    from unittest.mock import patch
+
+    from scheduler.core.builder.modes import SchedulerModes
+
+    with (
+        patch("scheduler.core.builder.modes.app_mode", SchedulerModes[server_mode]),
+        patch("scheduler.graphql_mid.schema.sync_schedule") as run,
+    ):
+        result = await _first_result(scheduler_schema, _run_schedule_sub(mode=run_mode))
+
+    assert result.errors is None
+    assert result.data["runSchedule"]["__typename"] == "NightPlansError"
+    assert f"runs in {server_mode} mode" in result.data["runSchedule"]["error"]
+    run.assert_not_called()
 
 
 @pytest.mark.asyncio

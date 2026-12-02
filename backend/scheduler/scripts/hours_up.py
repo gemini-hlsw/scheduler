@@ -258,7 +258,7 @@ sources = Sources()
 # Create event queue to handle incoming events.
 queue = EventQueue(params.night_indices, params.sites)
 # Create builder based in the mode to create SCP
-builder = dispatch_with(params.mode, sources, queue)
+builder = dispatch_with(sources, queue, params.mode)
 
 # Create Collector
 collector = builder.build_collector(
