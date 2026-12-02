@@ -16,10 +16,16 @@ interface GlobalStateContextType {
   // loading flag, so a push or error from one never lands on another's tab.
   nightPlans: NightPlanType[];
   setNightPlans: React.Dispatch<React.SetStateAction<NightPlanType[]>>;
-  // The live backends push plans on their own, so a new one waits for the
+  // The operation backend pushes plans on its own, so a new one waits for the
   // user to accept or discard it (see planReview.ts).
   rtPlanReview: PlanReview;
-  simPlanReview: PlanReview;
+  // One-off simulation runs (runSchedule on the simulation server).
+  simRunPlans: NightPlanType[];
+  setSimRunPlans: React.Dispatch<React.SetStateAction<NightPlanType[]>>;
+  simRunSummary: RunSummary;
+  setSimRunSummary: React.Dispatch<React.SetStateAction<RunSummary>>;
+  simRunLoading: boolean;
+  setSimRunLoading: React.Dispatch<React.SetStateAction<boolean>>;
   operationNight: SiteNight[];
   setOperationNight: React.Dispatch<React.SetStateAction<SiteNight[]>>;
   rtPlan: NightPlansWithEvent;
@@ -46,8 +52,6 @@ interface GlobalStateContextType {
   setLoadingPlan: React.Dispatch<React.SetStateAction<boolean>>;
   rtLoadingPlan: boolean;
   setRtLoadingPlan: React.Dispatch<React.SetStateAction<boolean>>;
-  simLoadingPlan: boolean;
-  setSimLoadingPlan: React.Dispatch<React.SetStateAction<boolean>>;
   fwhm: number;
   setFwhm: React.Dispatch<React.SetStateAction<number>>;
   airmass: number;
@@ -77,7 +81,12 @@ export default function GlobalStateProvider({
   });
   const [nightPlans, setNightPlans] = useState<NightPlanType[]>([]);
   const rtPlanReview = usePlanReview();
-  const simPlanReview = usePlanReview();
+  const [simRunPlans, setSimRunPlans] = useState<NightPlanType[]>([]);
+  const [simRunSummary, setSimRunSummary] = useState<RunSummary>({
+    summary: {},
+    metricsPerBand: {},
+  });
+  const [simRunLoading, setSimRunLoading] = useState(false);
   const [operationNight, setOperationNight] = useState<SiteNight[]>([]);
   const [rtPlan, setRtPlan] = useState<NightPlansWithEvent>(
     {} as NightPlansWithEvent,
@@ -104,7 +113,6 @@ export default function GlobalStateProvider({
   const [semesterVisibility, setSemesterVisibility] = useState(false);
   const [loadingPlan, setLoadingPlan] = useState(false);
   const [rtLoadingPlan, setRtLoadingPlan] = useState(false);
-  const [simLoadingPlan, setSimLoadingPlan] = useState(false);
 
   return (
     <GlobalStateContext.Provider
@@ -114,7 +122,12 @@ export default function GlobalStateProvider({
         nightPlans,
         setNightPlans,
         rtPlanReview,
-        simPlanReview,
+        simRunPlans,
+        setSimRunPlans,
+        simRunSummary,
+        setSimRunSummary,
+        simRunLoading,
+        setSimRunLoading,
         operationNight,
         setOperationNight,
         rtPlan,
@@ -141,8 +154,6 @@ export default function GlobalStateProvider({
         setLoadingPlan,
         rtLoadingPlan,
         setRtLoadingPlan,
-        simLoadingPlan,
-        setSimLoadingPlan,
         fwhm,
         setFwhm,
         airmass,

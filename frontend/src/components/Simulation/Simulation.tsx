@@ -1,32 +1,27 @@
-import { useContext } from "react";
-import { GlobalStateContext } from "../GlobalState/GlobalState";
 import {
   RealtimeBackendContext,
   SIMULATION_BACKEND,
 } from "../GlobalState/RealtimeBackend";
 import WeatherConditions from "../WeatherConditions/WeatherConditions";
 import { DisplayWeather } from "../WeatherConditions/DisplayWeather";
-import ReviewedResult from "../Operation/ReviewedResult";
 import { cn } from "@/lib/utils";
-import SimulationBuildParameters from "./SimulationBuildParameters";
+import { SimulationRunControls, SimulationRunResults } from "./SimulationRun";
 
-// Same panels as Operation, plus what only makes sense off the real night:
-// replaying it from evening twilight and picking another visibility range.
-// They talk to the simulation dyno.
+// Simulation runs on the simulation dyno: each one is a one-off plan computed
+// by the operation pipeline for this user alone. The operation plan and its
+// build parameters belong to the Operation tab.
 export function Simulation() {
-  const { simPlanReview } = useContext(GlobalStateContext);
-
   return (
     <RealtimeBackendContext.Provider value={SIMULATION_BACKEND}>
       <div className="flex flex-col gap-2">
         <div className="flex flex-row md:flex-row w-full gap-2">
           <div className={cn("grow flex gap-2 flex-row")}>
-            <SimulationBuildParameters />
+            <SimulationRunControls />
             <WeatherConditions vertical={true} updateButton={true} />
             <DisplayWeather />
           </div>
         </div>
-        <ReviewedResult review={simPlanReview} />
+        <SimulationRunResults />
       </div>
     </RealtimeBackendContext.Provider>
   );

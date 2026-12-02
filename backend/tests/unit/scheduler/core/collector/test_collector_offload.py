@@ -133,9 +133,9 @@ def test_the_odb_fetch_is_not_offloaded():
     A thread doing asyncio.run would build a second loop and a second client per replan,
     and churn the registry the ODB subscription's own client lives in.
     """
-    from scheduler.core.builder import simulationbuilder
+    from scheduler.core.builder import gppbuilder
 
-    src = inspect.getsource(simulationbuilder.SimulationBuilder.async_build_collector)
+    src = inspect.getsource(gppbuilder.GppBuilder.async_build_collector)
     assert "await gpp_program_data" in src
     assert "to_thread" not in src
 

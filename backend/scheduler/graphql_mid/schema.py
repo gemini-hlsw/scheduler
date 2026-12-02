@@ -10,12 +10,15 @@ import numpy as np
 import strawberry  # noqa
 from strawberry.scalars import JSON
 from astropy.time import Time
-from lucupy.minimodel import TimeslotIndex, NightIndex, VariantSnapshot
+from lucupy.minimodel import ALL_SITES, TimeslotIndex, NightIndex, VariantSnapshot
 from pydantic import ValidationError
 
 from scheduler.context import schedule_id_var
+from scheduler.core.builder import modes
+from scheduler.core.builder.modes import SchedulerModes
 from scheduler.core.components.ranker import RankerParameters
 from scheduler.engine import Engine, SchedulerParameters
+from scheduler.engine.simulation_run import run_simulation_plan
 from scheduler.orchestration import process_manager
 from scheduler.services.logger_factory import create_logger
 from scheduler.shared_queue import (
@@ -128,6 +131,19 @@ def sync_rt_schedule(
 active_subscriptions: Dict[str, asyncio.Queue] = {}
 
 
+def _check_run_mode(mode: SchedulerModes) -> None:
+    """A server only runs plans of the mode it was started in (SCHEDULER_MODE).
+
+    An OPERATION server runs none: its plans come from the operation process."""
+    server_mode = modes.app_mode
+    if server_mode is SchedulerModes.OPERATION:
+        raise ValueError(
+            'This server runs in OPERATION mode: its plans come from the operation process, not from runSchedule.'
+        )
+    if mode is not server_mode:
+        raise ValueError(f'This server runs in {server_mode.name} mode and only accepts {server_mode.name} runs.')
+
+
 def _scheduler_params(new_schedule_input: CreateNewScheduleInput) -> SchedulerParameters:
     """The SchedulerParameters of a run requested through runSchedule."""
     start = datetime.fromisoformat(new_schedule_input.start_time).replace(tzinfo=ZoneInfo("UTC"))
@@ -142,6 +158,13 @@ def _scheduler_params(new_schedule_input: CreateNewScheduleInput) -> SchedulerPa
         new_schedule_input.air_power,
     )
     programs_list = new_schedule_input.programs or None
+    _check_run_mode(new_schedule_input.mode)
+    if new_schedule_input.mode is SchedulerModes.SIMULATION:
+        # A simulation run is a plan of the operation process: one night, both sites.
+        if new_schedule_input.num_nights_to_schedule not in (None, 1):
+            raise ValueError('A simulation run plans one night, as the operation process does.')
+        if new_schedule_input.sites != ALL_SITES:
+            raise ValueError('A simulation run plans both sites, as the operation process does.')
 
     return SchedulerParameters(
         start,
@@ -150,7 +173,8 @@ def _scheduler_params(new_schedule_input: CreateNewScheduleInput) -> SchedulerPa
         new_schedule_input.mode,
         ranker_params,
         new_schedule_input.semester_visibility,
-        new_schedule_input.num_nights_to_schedule,
+        # Left out, the nights would be the whole visibility range; a simulation plans one.
+        1 if new_schedule_input.mode is SchedulerModes.SIMULATION else new_schedule_input.num_nights_to_schedule,
         programs_list,
         ranker=new_schedule_input.ranker,
     )
@@ -361,8 +385,11 @@ class Subscription:
         self, info: strawberry.Info, new_schedule_input: CreateNewScheduleInput
     ) -> AsyncGenerator[NightPlansResponse, None]:
         """
-        Run a schedule (the Validation tab's runs) and send its plans, or a
-        NightPlansError, to this subscription alone. The run belongs to the
+        Run a schedule and send its plans, or a NightPlansError, to this subscription alone.
+        Each run builds its own pipeline in the server's mode, so it needs no scheduler process
+        and never shares state with other users' runs. VALIDATION runs the batch Engine on OCS
+        data; SIMULATION runs the operation pipeline (EngineRT) on GPP data with the SIM
+        services, for one night. A run of any other mode is refused. The run belongs to the
         connection that asked for it, so concurrent users never get each other's
         plans and no id has to be agreed on beforehand. Ending the subscription
         stops waiting for the run; the computation itself cannot be interrupted
@@ -380,7 +407,12 @@ class Subscription:
 
         _logger.info(f"Scheduling run {run_id} started (requested by {_requester(info)})\n{params}")
         try:
-            result = await asyncio.to_thread(sync_schedule, params)
+            if params.mode is SchedulerModes.SIMULATION:
+                # The operation pipeline (EngineRT), private to this run. It runs on the loop:
+                # its CPU-bound steps already go to threads, and the GPP client is per loop.
+                result = await run_simulation_plan(params, run_id, _requested_by(info))
+            else:
+                result = await asyncio.to_thread(sync_schedule, params)
         except asyncio.CancelledError:
             _logger.info(f"Schedule run {run_id} abandoned: its subscriber left.")
             raise

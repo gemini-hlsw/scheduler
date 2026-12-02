@@ -2,8 +2,9 @@
 # For license information see LICENSE or https://opensource.org/licenses/BSD-3-Clause
 """In operation, only a plan an operator asks for is computed; every other event is still recorded."""
 
+from dataclasses import replace
 from datetime import datetime, UTC
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
 from lucupy.minimodel import ALL_SITES, Site, VariantSnapshot
@@ -14,15 +15,17 @@ from scheduler.core.events.queue.events import (
     OnDemandScheduleEvent,
     WeatherChangeEvent,
 )
+from scheduler.core.builder.modes import SchedulerModes
 from scheduler.engine.engineRT import EngineRT
 
 _MODULE = "scheduler.engine.engineRT"
 _TIME = datetime(2026, 8, 26, 6, 0, tzinfo=UTC)
 
 
-def _engine() -> EngineRT:
+def _engine(mode: SchedulerModes = SchedulerModes.OPERATION) -> EngineRT:
     params = MagicMock()
     params.sites = frozenset({Site.GN})
+    params.mode = mode
     engine = EngineRT(
         params,
         scheduler_queue=MagicMock(),
@@ -56,8 +59,7 @@ def _automatic_events():
 @pytest.mark.asyncio
 async def test_operation_plans_for_a_user_request():
     engine = _engine()
-    with patch(f"{_MODULE}.is_operation", True):
-        assert await engine.handle_event(_user_request()) == "plans"
+    assert await engine.handle_event(_user_request()) == "plans"
     engine.compute_event_plan.assert_awaited_once()
     (recorded,) = engine.event_history.snapshot()
     assert recorded.triggered_plan
@@ -68,8 +70,7 @@ async def test_operation_plans_for_a_user_request():
 @pytest.mark.parametrize("event", _automatic_events(), ids=lambda e: type(e).__name__)
 async def test_operation_records_but_does_not_plan_for_other_events(event):
     engine = _engine()
-    with patch(f"{_MODULE}.is_operation", True):
-        assert await engine.handle_event(event) is None
+    assert await engine.handle_event(event) is None
     engine.compute_event_plan.assert_not_called()
     (recorded,) = engine.event_history.snapshot()
     assert not recorded.triggered_plan
@@ -80,9 +81,19 @@ async def test_operation_records_but_does_not_plan_for_other_events(event):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("event", _automatic_events(), ids=lambda e: type(e).__name__)
-async def test_simulation_still_plans_for_every_event(event):
+async def test_simulation_behaves_like_operation_for_now(event):
+    """Simulation shares operation's profile until a difference is switched on in it."""
+    engine = _engine(SchedulerModes.SIMULATION)
+    assert await engine.handle_event(event) is None
+    assert await engine.handle_event(_user_request()) == "plans"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("event", _automatic_events(), ids=lambda e: type(e).__name__)
+async def test_a_profile_that_plans_on_every_event(event):
     engine = _engine()
-    with patch(f"{_MODULE}.is_operation", False):
+    profile = replace(engine.profile, plan_only_on_request=False)
+    with patch.object(EngineRT, "profile", PropertyMock(return_value=profile)):
         assert await engine.handle_event(event) == "plans"
 
 

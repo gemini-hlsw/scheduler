@@ -12,15 +12,11 @@ import PlanStatus, {
 } from "@/components/Operation/PlanStatus";
 
 export default function OperationPlanGenerate() {
-  const { clientName, name, tab, isConnectedVar } = useContext(
+  const { clientName, name, isConnectedVar } = useContext(
     RealtimeBackendContext,
   );
-  const { rtLoadingPlan, setRtLoadingPlan, simLoadingPlan, setSimLoadingPlan } =
+  const { rtLoadingPlan: loadingPlan, setRtLoadingPlan: setLoadingPlan } =
     useContext(GlobalStateContext);
-  const [loadingPlan, setLoadingPlan] =
-    tab === "simulation"
-      ? [simLoadingPlan, setSimLoadingPlan]
-      : [rtLoadingPlan, setRtLoadingPlan];
   // The server may be planning for another browser or for an event, which the
   // local flag knows nothing about.
   const planStatus = usePlanStatus();

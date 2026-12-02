@@ -91,9 +91,11 @@ def default_night(site: Site, now: Optional[datetime] = None) -> Tuple[datetime,
     return _twilights(default_operation_start(now).date(), site)
 
 
-def default_operation_parameters(now: Optional[datetime] = None) -> 'SchedulerParameters':
+def default_operation_parameters(
+    now: Optional[datetime] = None, mode: SchedulerModes = SchedulerModes.OPERATION
+) -> 'SchedulerParameters':
     """
-    Parameters for an operation build that was not given a visibility range.
+    Parameters for a real-time (operation or simulation) build that was not given a visibility range.
 
     The visibility period runs from the target night to the last night of its semester
     (A: February to July, B: August to January).
@@ -107,6 +109,7 @@ def default_operation_parameters(now: Optional[datetime] = None) -> 'SchedulerPa
     return SchedulerParameters(
         start=start,
         end=end,
+        mode=mode,
         semester_visibility=False,
         num_nights_to_schedule=1,
     )

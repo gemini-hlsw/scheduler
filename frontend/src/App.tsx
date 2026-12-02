@@ -57,13 +57,8 @@ function applyLivePlanMessage(
 }
 
 function App() {
-  const {
-    rtPlanReview,
-    simPlanReview,
-    setRtLoadingPlan,
-    setSimLoadingPlan,
-    setOperationNight,
-  } = useContext(GlobalStateContext);
+  const { rtPlanReview, setRtLoadingPlan, setOperationNight } =
+    useContext(GlobalStateContext);
 
   const { pathname } = useLocation();
 
@@ -74,17 +69,6 @@ function App() {
   } = useSubscription(subscriptionQueueSchedule, {
     variables: { scheduleId: "operation" },
     context: { clientName: "realtimeClient" },
-  });
-
-  const {
-    data: simData,
-    loading: simLoading,
-    error: simError,
-  } = useSubscription(subscriptionQueueSchedule, {
-    variables: { scheduleId: "operation" },
-    // Same query and variables as the realtime one above: without this Apollo
-    // merges the two and the sim plans come from the operation dyno.
-    context: { clientName: "simulationClient", queryDeduplication: false },
   });
 
   // The default (twilight) night the operation server plans for. Asked on load
@@ -137,35 +121,6 @@ function App() {
       console.log(e);
     }
   }, [rtData, rtLoading]);
-
-  useEffect(() => {
-    try {
-      if (!simLoading) {
-        if (
-          !simData ||
-          !applyLivePlanMessage(
-            simData.queueSchedule,
-            simPlanReview,
-            SIMULATION_BACKEND.tab,
-          )
-        ) {
-          toast.error(
-            simError?.message ??
-              "Unknown type, probably due a mismatch between server and UI versions",
-            {
-              closeButton: true,
-              duration: Infinity,
-              toasterId: SIMULATION_BACKEND.tab,
-            },
-          );
-          simPlanReview.dropPending();
-        }
-        setSimLoadingPlan(false);
-      }
-    } catch (e) {
-      console.log(e);
-    }
-  }, [simData, simLoading]);
 
   // One toaster per tab, and every toast names its tab with toasterId.
   // Gotcha: there is no default toaster on purpose, so a toast without a

@@ -1,0 +1,2 @@
+OPERATION builds its pipeline with `OperationBuilder` (OPS origin) instead of `SimulationBuilder`; both share their GPP logic through the new `GppBuilder` base class. The batch engine builds with the mode of its run instead of the server's.
+The SIM resource data uses undated GMOS FPU and grating files (`GMOSN_FPU.txt`, `GMOSN_GRAT.txt`, `GMOSS_FPU.txt`, `GMOSS_GRAT.txt`), refreshed with the current masks and gratings, and the SIM resource pickle is rebuilt from them.

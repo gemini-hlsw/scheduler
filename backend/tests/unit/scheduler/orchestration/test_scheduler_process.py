@@ -6,7 +6,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from scheduler.core.builder.modes import SchedulerModes
 from scheduler.orchestration.scheduler_process import SchedulerProcess
+
+
+def _params() -> MagicMock:
+    params = MagicMock()
+    params.mode = SchedulerModes.OPERATION
+    return params
 
 
 async def _sleep_forever():
@@ -17,7 +24,7 @@ async def _sleep_forever():
 async def test_stop_process_cleans_up_everything():
     """stop_process must cancel the run task AND the engine task, and shut
     down the night monitor — not just self.task."""
-    process = SchedulerProcess("test", MagicMock())
+    process = SchedulerProcess("test", _params())
 
     run_task = asyncio.create_task(_sleep_forever())
     engine_task = asyncio.create_task(_sleep_forever())
@@ -38,7 +45,7 @@ async def test_stop_process_cleans_up_everything():
 @pytest.mark.asyncio
 async def test_stop_process_before_start_does_not_crash():
     """Stopping a process that never started is a no-op, not a crash."""
-    process = SchedulerProcess("test", MagicMock())
+    process = SchedulerProcess("test", _params())
     await process.stop_process()
     assert not process.running_event.is_set()
 
@@ -90,7 +97,7 @@ async def test_engine_crash_is_logged_published_and_stops_running():
     from scheduler.graphql_mid.types import NightPlansError
     from scheduler.shared_queue import plan_response_subscribers
 
-    process = SchedulerProcess("crash-test", MagicMock())
+    process = SchedulerProcess("crash-test", _params())
     subscriber_queue = asyncio.Queue()
     plan_response_subscribers["crash-test"] = {subscriber_queue}
 
@@ -120,7 +127,7 @@ async def test_engine_cancellation_is_not_reported_as_crash():
     """Cancelling the engine (normal shutdown) must not publish errors."""
     from scheduler.shared_queue import plan_response_subscribers
 
-    process = SchedulerProcess("cancel-test", MagicMock())
+    process = SchedulerProcess("cancel-test", _params())
     subscriber_queue = asyncio.Queue()
     plan_response_subscribers["cancel-test"] = {subscriber_queue}
 

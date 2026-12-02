@@ -4,11 +4,12 @@
 
 import asyncio
 from datetime import datetime, UTC
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from scheduler.core.events.queue.events import EndOfNightEvent, OnDemandScheduleEvent
+from scheduler.core.builder.modes import SchedulerModes
 from scheduler.engine.engineRT import EngineRT
 from scheduler.graphql_mid.server import schema
 from scheduler.graphql_mid.types import NewNightPlans, SNightTimelines, SRunSummary
@@ -79,8 +80,10 @@ def _engine(results) -> EngineRT:
     queue.consume_events = AsyncMock(side_effect=[*results, asyncio.CancelledError()])
     store = MagicMock()
     store.reset = AsyncMock()
+    params = MagicMock()
+    params.mode = SchedulerModes.OPERATION
     return EngineRT(
-        MagicMock(),
+        params,
         scheduler_queue=queue,
         process_id=_ID,
         weather_source=MagicMock(),
@@ -103,6 +106,5 @@ async def test_the_engine_keeps_the_last_published_plan():
 @pytest.mark.asyncio
 async def test_the_end_of_the_night_forgets_the_plan():
     end = EndOfNightEvent(site=None, time=datetime.now(UTC), description="End of night")
-    with patch("scheduler.engine.engineRT.is_operation", True):
-        await _engine([(_event(), _plans("old")), (end, None)]).run()
+    await _engine([(_event(), _plans("old")), (end, None)]).run()
     assert _ID not in last_plan_responses

@@ -49,7 +49,13 @@ class NightMonitor:
         sites: FrozenSet[Site],
         scheduler_queue: SchedulerQueue,
         nightly_timeline_store: NightlyTimelineStore,
+        real_time_events: bool = True,
     ):
+        """
+        Args:
+            real_time_events: Queue each night event when its time comes (True), or all at once
+                (False). See RealtimeProfile.real_time_events.
+        """
         _logger.debug("Initializing Night Monitor...")
         # The shared queue for events
         self.event_queue = asyncio.Queue()
@@ -70,7 +76,7 @@ class NightMonitor:
             self.nightly_timeline_store,
             self.execution_tracker,
         )
-        self.night_tracker = NightTracker(night + timedelta(days=1), sites, scheduler_queue)
+        self.night_tracker = NightTracker(night + timedelta(days=1), sites, scheduler_queue, real_time_events)
         # Watches the loop the subscriptions depend on.
         self.loop_monitor = LoopMonitor()
 

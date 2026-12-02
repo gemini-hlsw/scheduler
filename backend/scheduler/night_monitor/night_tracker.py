@@ -7,7 +7,6 @@ from typing import FrozenSet, List
 from lucupy import sky
 from lucupy.minimodel import Site
 from astropy.time import Time
-from scheduler.core.builder.modes import SchedulerModes, app_mode
 from scheduler.core.events.queue.events import (
     NightEvent,
     TwilightEvent,
@@ -35,18 +34,27 @@ class NightTracker:
 
     CHECK_INTERVAL = 30  # seconds
 
-    def __init__(self, date: datetime, sites: FrozenSet[Site], scheduler_queue: SchedulerQueue):
+    def __init__(
+        self,
+        date: datetime,
+        sites: FrozenSet[Site],
+        scheduler_queue: SchedulerQueue,
+        real_time_events: bool = True,
+    ):
         """
         Constructor for NightTracker.
         Args:
             date (datetime): The date for which to track night events.
             sites (Frozenset[site): List of site objects to track events for.
+            real_time_events (bool): Queue each night event when its time comes (True), or all
+                of them at once (False). See RealtimeProfile.real_time_events.
         """
         # Set night date
         # self.date = date
         self.date = datetime.now(UTC)
         self.sites = sites
         self.scheduler_queue = scheduler_queue
+        self.real_time_events = real_time_events
         self.sorted_night_events: List[NightEvent] = []
 
     def _compute_sorted_night_events(self) -> List[NightEvent]:
@@ -166,7 +174,7 @@ class NightTracker:
         schedule_queue = self.scheduler_queue
         now = datetime.now(UTC)
 
-        if app_mode != SchedulerModes.OPERATION:
+        if not self.real_time_events:
             _logger.info("Starting non-real-time tracking of night events")
             for night_event in self.sorted_night_events:
                 if self._should_trigger_plan(night_event):

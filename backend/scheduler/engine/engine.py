@@ -54,8 +54,9 @@ class Engine:
         # Create event queue to handle incoming events.
         self.queue = EventQueue(self.params.night_indices, self.params.sites)
 
-        # Create builder based in the mode to create SCP
-        builder = dispatch_with(self.sources, self.queue)
+        # The run's own mode picks the builder and data origin, so a SIMULATION run is built
+        # from GPP data here exactly as a VALIDATION run is built from OCS data.
+        builder = dispatch_with(self.sources, self.queue, self.params.mode)
 
         night_times = {site: (self.night_start_time, self.night_end_time) for site in self.params.sites}
 
