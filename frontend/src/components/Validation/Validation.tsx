@@ -1,4 +1,4 @@
-import { useContext, useEffect } from "react";
+import { useContext } from "react";
 import { GlobalStateContext } from "../GlobalState/GlobalState";
 
 // For testing
@@ -9,18 +9,13 @@ import {
   PROGRAM_LIST_VALIDATION,
   ProgramListType,
 } from "../ControlPanel/ProgramSelection/ProgramList";
-import {
-  ObservableSubscription,
-  useApolloClient,
-  useReactiveVar,
-} from "@apollo/client";
+import { ObservableSubscription, useApolloClient } from "@apollo/client";
 import { toast } from "sonner";
 import { runScheduleSubscription } from "./query";
 import { RunSummary } from "../../types";
 import { toUtcIsoString } from "@/helpers/utcTime";
 import ControlPanel from "../ControlPanel/ControlPanel";
 import { type DateRange } from "react-day-picker";
-import { isSchedulerConnectedVar } from "@/apollo-client";
 
 // The run in flight. Kept outside the component so switching tabs does not
 // abandon it (its plans land in the global state); a new run replaces it.
@@ -36,7 +31,6 @@ function showRunError(message: string) {
 
 export default function Validation() {
   const {
-    setConnectionState,
     nightPlans,
     setNightPlans,
     plansSummary,
@@ -52,15 +46,6 @@ export default function Validation() {
     setLoadingPlan,
   } = useContext(GlobalStateContext);
   const client = useApolloClient();
-
-  const isValidationConnected = useReactiveVar(isSchedulerConnectedVar);
-
-  useEffect(() => {
-    setConnectionState({
-      name: "Validation",
-      isConnected: isValidationConnected,
-    });
-  }, [isValidationConnected]);
 
   function runPlan(
     date: DateRange,

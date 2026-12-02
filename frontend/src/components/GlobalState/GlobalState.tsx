@@ -8,10 +8,6 @@ import { PlanReview, usePlanReview } from "./planReview";
 // ------------------------------------------------------------
 
 interface GlobalStateContextType {
-  connectionState: { name: string; isConnected: boolean | null };
-  setConnectionState: React.Dispatch<
-    React.SetStateAction<{ name: string; isConnected: boolean | null }>
-  >;
   // Each backend (validation, operation, simulation) keeps its own plans and
   // loading flag, so a push or error from one never lands on another's tab.
   nightPlans: NightPlanType[];
@@ -75,10 +71,6 @@ export default function GlobalStateProvider({
 }: {
   children: ReactNode;
 }) {
-  const [connectionState, setConnectionState] = useState({
-    name: "",
-    isConnected: null,
-  });
   const [nightPlans, setNightPlans] = useState<NightPlanType[]>([]);
   const rtPlanReview = usePlanReview();
   const [simRunPlans, setSimRunPlans] = useState<NightPlanType[]>([]);
@@ -117,8 +109,6 @@ export default function GlobalStateProvider({
   return (
     <GlobalStateContext.Provider
       value={{
-        connectionState,
-        setConnectionState,
         nightPlans,
         setNightPlans,
         rtPlanReview,
