@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { ProgramSelectorDialog } from "./ProgramSelectorDialog";
 import { ProgramListType } from "./ProgramSelection/ProgramList";
 import { toUtcIsoString } from "../../helpers/utcTime";
@@ -12,9 +12,6 @@ import { RunButton } from "./RunButton";
 import { getDefaultDate } from "@/helpers/defaultDate";
 import { SemesterVisibility } from "./SemesterVisibility";
 import { NightsNumber } from "./NightsNumber";
-import { GlobalStateContext } from "../GlobalState/GlobalState";
-import { useReactiveVar } from "@apollo/client";
-import { isSchedulerConnectedVar } from "@/apollo-client";
 
 export default function ControlPanel({
   loadingPlan,
@@ -30,16 +27,6 @@ export default function ControlPanel({
   vertical?: boolean;
   validationMode?: boolean;
 }) {
-  const { setConnectionState } = useContext(GlobalStateContext);
-  const isOperationConnected = useReactiveVar(isSchedulerConnectedVar);
-
-  useEffect(() => {
-    setConnectionState({
-      name: "Validation",
-      isConnected: isOperationConnected,
-    });
-  }, [isOperationConnected]);
-
   useEffect(() => {
     updatePrograms(structuredClone(programList));
   }, [programList]);
@@ -87,7 +74,7 @@ export default function ControlPanel({
       className={cn(
         "border rounded-md flex gap-2 p-3 flex-wrap",
         "dark:bg-white/20 bg-black/10",
-        vertical ? "flex-col grow" : "flex-row"
+        vertical ? "flex-col grow" : "flex-row",
       )}
     >
       <RunButton

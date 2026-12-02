@@ -1,9 +1,8 @@
-import { useContext, useEffect } from "react";
+import { useContext } from "react";
 import { cn } from "@/lib/utils";
 import { RunButton } from "./RunButton";
 import { GlobalStateContext } from "../GlobalState/GlobalState";
 import { RealtimeBackendContext } from "../GlobalState/RealtimeBackend";
-import { useReactiveVar } from "@apollo/client";
 import { useLazyQuery } from "@apollo/client";
 import { onDemandQuery } from "@/components/Operation/query";
 import PlanStatus, {
@@ -12,9 +11,7 @@ import PlanStatus, {
 } from "@/components/Operation/PlanStatus";
 
 export default function OperationPlanGenerate() {
-  const { clientName, name, isConnectedVar } = useContext(
-    RealtimeBackendContext,
-  );
+  const { clientName } = useContext(RealtimeBackendContext);
   const { rtLoadingPlan: loadingPlan, setRtLoadingPlan: setLoadingPlan } =
     useContext(GlobalStateContext);
   // The server may be planning for another browser or for an event, which the
@@ -31,16 +28,6 @@ export default function OperationPlanGenerate() {
     setLoadingPlan(true);
     onDemand();
   }
-
-  const { setConnectionState } = useContext(GlobalStateContext);
-  const isConnected = useReactiveVar(isConnectedVar);
-
-  useEffect(() => {
-    setConnectionState({
-      name,
-      isConnected,
-    });
-  }, [name, isConnected]);
 
   return (
     <div

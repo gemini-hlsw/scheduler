@@ -132,10 +132,14 @@ const wsRealtimeLink = createWsLink(
   "Realtime",
   isRealtimeConnectedVar,
 );
+// Its only subscription is a simulation run, so, as for validation, a lazy
+// socket would show the Simulation tab offline whenever no run is in flight.
 const wsSimulationLink = createWsLink(
   SIMULATION_API_URL,
   "Simulation",
   isSimulationConnectedVar,
+  true,
+  false,
 );
 
 const httpSchedulerLink = new HttpLink({
