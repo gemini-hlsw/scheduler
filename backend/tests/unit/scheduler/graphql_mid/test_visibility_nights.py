@@ -16,6 +16,10 @@ from pydantic import ValidationError
 
 from scheduler.engine.params import BuildParameters, build_params_store
 
+# Operation requests: only a server in OPERATION mode serves them.
+pytestmark = pytest.mark.usefixtures("operation_server")
+
+
 _START = datetime(2026, 10, 28, 8, tzinfo=UTC)
 _SEMESTER_END = datetime(2027, 2, 1, 8, tzinfo=UTC)
 

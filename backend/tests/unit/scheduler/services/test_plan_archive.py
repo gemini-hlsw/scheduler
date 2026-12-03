@@ -98,6 +98,7 @@ def _selection(gql_type) -> str:
     return '{ ' + ' '.join(f'{name} {_selection(field.type)}' for name, field in gql_type.fields.items()) + ' }'
 
 
+@pytest.mark.usefixtures("operation_server")
 @pytest.mark.asyncio
 async def test_a_stored_plan_is_what_the_ui_receives():
     """Compared with the queueSchedule subscription itself, so a new plan field is checked too."""

@@ -144,6 +144,18 @@ def _check_run_mode(mode: SchedulerModes) -> None:
         raise ValueError(f'This server runs in {server_mode.name} mode and only accepts {server_mode.name} runs.')
 
 
+def _check_operation_request(request: str) -> None:
+    """Operation requests (the operation process, its plans and its shared build parameters)
+    are only served by a server started in OPERATION mode (SCHEDULER_MODE=REALTIME), so, for
+    example, a SIMULATION server never runs or changes an operation plan."""
+    server_mode = modes.app_mode
+    if server_mode is not SchedulerModes.OPERATION:
+        raise ValueError(
+            f'This server runs in {server_mode.name} mode and only accepts {server_mode.name} requests: '
+            f'{request} is an OPERATION request.'
+        )
+
+
 def _scheduler_params(new_schedule_input: CreateNewScheduleInput) -> SchedulerParameters:
     """The SchedulerParameters of a run requested through runSchedule."""
     start = datetime.fromisoformat(new_schedule_input.start_time).replace(tzinfo=ZoneInfo("UTC"))
@@ -188,6 +200,7 @@ class Query:
 
     @strawberry.field
     async def schedule_v2(self, info: strawberry.Info) -> str:
+        _check_operation_request('scheduleV2')
         op_process = process_manager.get_operation_process()
         if op_process is None:
             raise ValueError("No operation process is running: schedule_v2 is only available in OPERATION mode.")
@@ -205,6 +218,7 @@ class Query:
 
     @strawberry.field
     async def on_demand_schedule(self, info: strawberry.Info) -> str:
+        _check_operation_request('onDemandSchedule')
         op_process = process_manager.get_operation_process()
         if op_process is None:
             raise ValueError("No operation process is running: on_demand_schedule is only available in OPERATION mode.")
@@ -223,6 +237,7 @@ class Query:
     @strawberry.field
     async def plan_status(self) -> PlanStatusResponse:
         """Whether the operation Scheduler is computing a plan right now, whoever triggered it."""
+        _check_operation_request('planStatus')
         op_process = process_manager.get_operation_process()
         if op_process is None:
             raise ValueError("No operation process is running: plan_status is only available in OPERATION mode.")
@@ -236,6 +251,8 @@ class Query:
         Custom night times in the build parameters do not change it, and it is known
         before any plan is computed. Empty on servers not running in OPERATION mode.
         """
+        if modes.app_mode is not SchedulerModes.OPERATION:
+            return []
         op_process = process_manager.get_operation_process()
         if op_process is None:
             return []
@@ -357,6 +374,7 @@ class Query:
 
     @strawberry.field
     async def build_parameters(self) -> BuildParametersResponse:
+        _check_operation_request('buildParameters')
         build_params = await build_params_store.get()
 
         return BuildParametersResponse(
@@ -423,6 +441,7 @@ class Subscription:
 
     @strawberry.subscription
     async def queue_schedule(self, schedule_id: str) -> AsyncGenerator[NightPlansResponseRT, None]:
+        _check_operation_request('queueSchedule')
         if schedule_id not in plan_response_subscribers:
             plan_response_subscribers[schedule_id] = set()
 
@@ -460,6 +479,7 @@ class Subscription:
 
     @strawberry.subscription
     async def build_parameters_updates(self) -> AsyncGenerator[BuildParametersResponse, None]:
+        _check_operation_request('buildParametersUpdates')
         client_queue = asyncio.Queue()
         build_parameters_subscribers.add(client_queue)
 
@@ -499,6 +519,7 @@ class Subscription:
     @strawberry.subscription
     async def program_selection_updates(self) -> AsyncGenerator[ProgramSelection, None]:
         """The shared program selection: the current one first, then every change."""
+        _check_operation_request('programSelectionUpdates')
         client_queue = asyncio.Queue()
         # Subscribe before reading, so a change landing in between is not lost. At
         # worst it arrives twice, which is harmless for a full snapshot.
@@ -514,6 +535,7 @@ class Subscription:
     async def scheduler_events(self) -> AsyncGenerator[SchedulerEvent, None]:
         """Every event the operation Scheduler receives: the recent ones first, oldest first,
         then each new one as it arrives."""
+        _check_operation_request('schedulerEvents')
         op_process = process_manager.get_operation_process()
         if op_process is None:
             raise ValueError("No operation process is running: scheduler_events is only available in OPERATION mode.")
@@ -529,6 +551,7 @@ class Subscription:
     async def plan_status_updates(self) -> AsyncGenerator[PlanStatusResponse, None]:
         """Whether the operation Scheduler is computing a plan: the current status first,
         then every change, whether the plan was asked for by this or another UI, or by an event."""
+        _check_operation_request('planStatusUpdates')
         op_process = process_manager.get_operation_process()
         if op_process is None:
             raise ValueError(
@@ -546,6 +569,7 @@ class Subscription:
 class Mutation:
     @strawberry.mutation
     async def update_build_params(self, info: strawberry.Info, build_params_input: BuildParametersInput) -> str:
+        _check_operation_request('updateBuildParams')
         msg = ''
         try:
             build_params = build_params_input.to_pydantic()
@@ -562,6 +586,7 @@ class Mutation:
     async def decide_plan(self, info: strawberry.Info, proposal_id: str, accept: bool) -> PlanDecision:
         """Accept or discard the proposed plan, for every UI. Fails when that plan is no longer
         waiting: someone else decided on it first, or a newer plan replaced it."""
+        _check_operation_request('decidePlan')
         op_process = process_manager.get_operation_process()
         if op_process is None or op_process.engine is None:
             raise ValueError("No operation process is running: decide_plan is only available in OPERATION mode.")
@@ -576,6 +601,7 @@ class Mutation:
         self, info: strawberry.Info, program_ids: list[str], selected: bool
     ) -> ProgramSelection:
         """Check or uncheck these programs for every browser."""
+        _check_operation_request('setProgramSelection')
         _logger.info(f"Programs {'selected' if selected else 'deselected'} by {_requester(info)}: {program_ids}")
         deselected = await build_params_store.set_programs_selected(program_ids, selected)
         _broadcast_program_selection(deselected)
@@ -584,6 +610,7 @@ class Mutation:
     @strawberry.mutation
     async def reset_program_selection(self, info: strawberry.Info) -> ProgramSelection:
         """Check every program again, for every browser."""
+        _check_operation_request('resetProgramSelection')
         _logger.info(f"Program selection reset by {_requester(info)}")
         deselected = await build_params_store.reset_program_selection()
         _broadcast_program_selection(deselected)

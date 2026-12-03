@@ -183,6 +183,16 @@ def rt_event_factory():
 
 
 @pytest.fixture
+def operation_server(monkeypatch):
+    """A server started in OPERATION mode: the only one that serves operation requests
+    (the operation process, its plans and its shared build parameters)."""
+    from scheduler.core.builder import modes
+    from scheduler.core.builder.modes import SchedulerModes
+
+    monkeypatch.setattr(modes, "app_mode", SchedulerModes.OPERATION)
+
+
+@pytest.fixture
 def mock_coordination_idle(monkeypatch):
     """Patch the visibility-aggregator interlock so it always reports idle.
 

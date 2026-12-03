@@ -13,6 +13,10 @@ import pytest_asyncio
 
 from scheduler.engine.params import build_params_store
 
+# Operation requests: only a server in OPERATION mode serves them.
+pytestmark = pytest.mark.usefixtures("operation_server")
+
+
 _SET = """
 mutation($ids: [String!]!, $selected: Boolean!) {
   setProgramSelection(programIds: $ids, selected: $selected) { deselected }

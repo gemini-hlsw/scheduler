@@ -264,6 +264,7 @@ subscription ($id: String!) {
 """
 
 
+@pytest.mark.usefixtures("operation_server")
 @pytest.mark.asyncio
 async def test_a_reloaded_ui_gets_the_plan_in_effect_then_the_proposal():
     last_plan_responses[_ID] = NewNightPlans(
@@ -303,6 +304,7 @@ subscription ($id: String!) {
 """
 
 
+@pytest.mark.usefixtures("operation_server")
 @pytest.mark.asyncio
 async def test_one_ui_decides_and_every_ui_is_told():
     store = _store(in_effect=True)
