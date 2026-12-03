@@ -16,6 +16,10 @@ from lucupy.minimodel import ALL_SITES, Site
 from scheduler.engine.params import default_night
 from scheduler.graphql_mid import schema as schema_module
 
+# Operation requests: only a server in OPERATION mode serves them.
+pytestmark = pytest.mark.usefixtures("operation_server")
+
+
 _QUERY = "{ operationNight { site start end } }"
 
 
@@ -53,6 +57,19 @@ async def test_only_the_sites_the_process_schedules(scheduler_schema, operation_
 async def test_empty_without_an_operation_process(scheduler_schema, monkeypatch):
     monkeypatch.setattr(schema_module.process_manager, "get_operation_process", lambda: None)
 
+    result = await scheduler_schema.execute(_QUERY)
+
+    assert result.errors is None
+    assert result.data["operationNight"] == []
+
+
+@pytest.mark.asyncio
+async def test_empty_on_a_simulation_server(scheduler_schema, operation_process, monkeypatch):
+    """A SIMULATION server runs a process too, but its night is not the operation night."""
+    from scheduler.core.builder import modes
+    from scheduler.core.builder.modes import SchedulerModes
+
+    monkeypatch.setattr(modes, "app_mode", SchedulerModes.SIMULATION)
     result = await scheduler_schema.execute(_QUERY)
 
     assert result.errors is None

@@ -15,6 +15,10 @@ from scheduler.graphql_mid.server import schema
 from scheduler.graphql_mid.types import NewNightPlans, SNightTimelines, SRunSummary
 from scheduler.shared_queue import last_plan_responses, plan_response_subscribers
 
+# Operation requests: only a server in OPERATION mode serves them.
+pytestmark = pytest.mark.usefixtures("operation_server")
+
+
 _ID = "replay-test"
 _SUB = """
 subscription ($id: String!) {

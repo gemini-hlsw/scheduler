@@ -13,6 +13,10 @@ from scheduler.core.events.queue.events import OnDemandScheduleEvent
 from scheduler.core.events.queue.plan_status import PlanStatusTracker
 from scheduler.graphql_mid.server import schema
 
+# Operation requests: only a server in OPERATION mode serves them.
+pytestmark = pytest.mark.usefixtures("operation_server")
+
+
 _SUB = """
 subscription {
   planStatusUpdates { state eventDescription requestedByUser lastError lastDurationSeconds }
