@@ -6,6 +6,7 @@ import {
 } from "@apollo/client";
 import { toast } from "sonner";
 import { addDays } from "date-fns/addDays";
+import { differenceInCalendarDays } from "date-fns/differenceInCalendarDays";
 import { type DateRange } from "react-day-picker";
 import { cn } from "@/lib/utils";
 import { getDefaultDate } from "@/helpers/defaultDate";
@@ -16,6 +17,7 @@ import { runScheduleSubscription } from "../Validation/query";
 import { getProgramList } from "../BuildParameters/query";
 import { RunButton } from "../ControlPanel/RunButton";
 import { VisibilityRange } from "../ControlPanel/VisibilityRange";
+import { NightsNumber } from "../ControlPanel/NightsNumber";
 import { ProgramSelectorDialog } from "../ControlPanel/ProgramSelectorDialog";
 import SummaryTable from "../SummaryTable/SummaryTable";
 import Results from "../Results/Results";
@@ -37,9 +39,10 @@ function showRunError(message: string) {
 
 /**
  * Controls of a one-off simulation run: the operation pipeline (EngineRT on GPP
- * data, SIM services) planning the night of the visibility start for both
- * sites, as "generate plan" does, but computed for this user alone, like a
- * validation run, so it does not touch the process's plan or anyone else's run.
+ * data, SIM services) planning nights from the visibility start for both
+ * sites, each as "generate plan" does and from the observations the previous
+ * nights left, but computed for this user alone, like a validation run, so it
+ * does not touch the process's plan or anyone else's run.
  */
 export function SimulationRunControls() {
   const { setSimRunPlans, setSimRunSummary, simRunLoading, setSimRunLoading } =
@@ -54,6 +57,12 @@ export function SimulationRunControls() {
   // This run's own selection: unlike the build parameters' one, it is not
   // shared with other browsers.
   const [deselected, setDeselected] = useState<Set<string>>(new Set());
+  const [nights, setNights] = useState(1);
+  // The server plans no more nights than the visibility range holds.
+  const rangeNights =
+    date?.from && date?.to ? differenceInCalendarDays(date.to, date.from) : 0;
+  const nightsValid =
+    Number.isInteger(nights) && nights >= 1 && nights <= rangeNights;
 
   const {
     data: programList,
@@ -115,9 +124,9 @@ export function SimulationRunControls() {
           endTime: toUtcIsoString(date.to),
           // The simulation server only accepts SIMULATION runs.
           mode: "SIMULATION" as const,
-          // EngineRT plans one night for both sites, as in operation.
+          // Each night is planned for both sites, as in operation.
           sites: "ALL_SITES",
-          numNightsToSchedule: 1,
+          numNightsToSchedule: nights,
           semesterVisibility: false,
           programs: selectedIds,
         },
@@ -160,6 +169,7 @@ export function SimulationRunControls() {
     >
       <h1 className="font-bold">Simulation Run</h1>
       <VisibilityRange date={date} setDate={setDate} vertical={true} />
+      <NightsNumber vertical={true} nights={nights} setNights={setNights} />
       <ProgramSelectorDialog
         programs={programs}
         setProgram={(id, selected) => setPrograms([id], selected)}
@@ -177,6 +187,7 @@ export function SimulationRunControls() {
         isRunDisabled={
           !date?.from ||
           !date?.to ||
+          !nightsValid ||
           programsLoading ||
           selectedIds.length === 0
         }

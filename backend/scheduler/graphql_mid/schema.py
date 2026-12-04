@@ -172,9 +172,16 @@ def _scheduler_params(new_schedule_input: CreateNewScheduleInput) -> SchedulerPa
     programs_list = new_schedule_input.programs or None
     _check_run_mode(new_schedule_input.mode)
     if new_schedule_input.mode is SchedulerModes.SIMULATION:
-        # A simulation run is a plan of the operation process: one night, both sites.
-        if new_schedule_input.num_nights_to_schedule not in (None, 1):
-            raise ValueError('A simulation run plans one night, as the operation process does.')
+        # Each night of a simulation run is planned as the operation process plans one: both sites.
+        nights = new_schedule_input.num_nights_to_schedule
+        if nights is not None and nights < 1:
+            raise ValueError('A simulation run plans at least one night.')
+        range_nights = (end.date() - start.date()).days
+        if nights is not None and nights > range_nights:
+            raise ValueError(
+                f'A simulation run of {nights} nights needs a visibility range of at least {nights} days; '
+                f'this one has {range_nights}.'
+            )
         if new_schedule_input.sites != ALL_SITES:
             raise ValueError('A simulation run plans both sites, as the operation process does.')
 
@@ -185,8 +192,10 @@ def _scheduler_params(new_schedule_input: CreateNewScheduleInput) -> SchedulerPa
         new_schedule_input.mode,
         ranker_params,
         new_schedule_input.semester_visibility,
-        # Left out, the nights would be the whole visibility range; a simulation plans one.
-        1 if new_schedule_input.mode is SchedulerModes.SIMULATION else new_schedule_input.num_nights_to_schedule,
+        # Left out, the nights would be the whole visibility range; a simulation then plans one.
+        (new_schedule_input.num_nights_to_schedule or 1)
+        if new_schedule_input.mode is SchedulerModes.SIMULATION
+        else new_schedule_input.num_nights_to_schedule,
         programs_list,
         ranker=new_schedule_input.ranker,
     )

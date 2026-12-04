@@ -64,16 +64,19 @@ class SCP:
         self,
         sites_timeslots=Dict[Site, Dict[NightIndex, TimeslotIndex]],
         ongoing: Optional[Mapping[ObservationID, datetime]] = None,
+        night_idx: NightIndex = NightIndex(0),
     ) -> Plans:
         """
         Args:
             ongoing (Optional[Mapping[ObservationID, datetime]]): observations being executed, with their
                 expected end. The plan treats them as done.
+            night_idx (NightIndex): the night to plan, from the Collector's nights. The operation
+                process always plans night 0; a multi-night simulation run plans each in turn.
         """
 
         with timed('scp.select'):
             selection = self.selector.select(
-                night_indices=np.array([NightIndex(0)]), starting_time_slots=sites_timeslots, ranker=self.ranker
+                night_indices=np.array([night_idx]), starting_time_slots=sites_timeslots, ranker=self.ranker
             )
         # Right now the optimizer generates List[Plans], a list of plans indexed by
         # every night in the selection. We only want the first one, which corresponds
