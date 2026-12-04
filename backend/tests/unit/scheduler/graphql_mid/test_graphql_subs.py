@@ -163,24 +163,31 @@ async def test_a_simulation_run_uses_the_operation_pipeline(set_observatory_prop
 
 
 @pytest.mark.asyncio
-async def test_a_simulation_run_plans_one_night(set_observatory_properties, scheduler_schema):
-    """EngineRT plans one night, so asking a simulation run for more is refused, not cut short."""
+@pytest.mark.parametrize("nights, accepted", [(3, True), (4, False), (0, False)])
+async def test_a_simulation_run_plans_the_nights_its_range_holds(
+    set_observatory_properties, scheduler_schema, nights, accepted
+):
+    """A simulation run plans as many nights as asked, but no more than its visibility range
+    (here 3 days) holds: more is refused, not cut short."""
     from unittest.mock import AsyncMock, patch
 
     from scheduler.core.builder.modes import SchedulerModes
 
     query = _run_schedule_sub(mode="SIMULATION", sites="ALL_SITES").replace(
-        "numNightsToSchedule: 1", "numNightsToSchedule: 2"
+        "numNightsToSchedule: 1", f"numNightsToSchedule: {nights}"
     )
     with (
         patch("scheduler.core.builder.modes.app_mode", SchedulerModes.SIMULATION),
-        patch("scheduler.graphql_mid.schema.run_simulation_plan", new=AsyncMock()) as rt,
+        patch("scheduler.graphql_mid.schema.run_simulation_plan", new=AsyncMock(return_value=_fake_plans())) as rt,
     ):
         result = await _first_result(scheduler_schema, query)
 
-    assert result.data["runSchedule"]["__typename"] == "NightPlansError"
-    assert "one night" in result.data["runSchedule"]["error"]
-    rt.assert_not_called()
+    if accepted:
+        assert result.data["runSchedule"]["__typename"] == "NewNightPlans"
+        assert rt.call_args.args[0].num_nights_to_schedule == nights
+    else:
+        assert result.data["runSchedule"]["__typename"] == "NightPlansError"
+        rt.assert_not_called()
 
 
 @pytest.mark.asyncio

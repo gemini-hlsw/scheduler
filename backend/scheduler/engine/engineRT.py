@@ -8,7 +8,6 @@ from time import time
 from typing import FrozenSet, List, Optional
 from uuid import uuid4
 import traceback
-import numpy as np
 from .params import BuildParameters, SchedulerParameters, build_params_store, default_operation_parameters
 from scheduler.core.scp.scp import SCP
 from scheduler.core.builder.modes import RealtimeProfile, dispatch_with, realtime_profile
@@ -28,7 +27,7 @@ from scheduler.graphql_mid.types import NightPlansError, PlanDecision, ProposedN
 from scheduler.core.events.queue.nightchanges import NightlyTimeline
 from scheduler.night_monitor.event_sources import WeatherEventSource
 from scheduler.services.visibility_aggregator import coordination
-from lucupy.minimodel import VariantSnapshot, ImageQuality, CloudCover, Site, WaterVapor
+from lucupy.minimodel import NightIndex, VariantSnapshot, ImageQuality, CloudCover, Site, WaterVapor
 from lucupy.timeutils import time2slots
 from astropy.coordinates import Angle
 from astropy import units as u
@@ -276,8 +275,31 @@ class EngineRT:
         return await self.compute_event_plan(event)
 
     async def compute_event_plan(self, event: Event):
+        """Compute a new plan for the given event, gated by the aggregator interlock."""
+        return await self._run_gated(event, self._compute_event_plan)
+
+    async def plan_nights(self, event: Event):
         """
-        Compute a new plan for the given event, gated by the aggregator interlock.
+        Plan every night of ``params.night_indices`` for a one-off simulation run, gated by the
+        aggregator interlock like any other plan.
+
+        Each night is planned the way the operation process plans one (same Collector, Selector,
+        Optimizer and Ranker), then charged with time accounting as if it had been observed, so
+        the next night is planned from what is left: completed observations drop out, and
+        partly done ones carry on from their next atom. The Collector is built once, so the ODB
+        is read once for every night.
+
+        Nothing is published or proposed: the plans only go back to the caller.
+
+        Returns:
+            NewNightPlans: the plans of every night, with their summary.
+        """
+        self.event_history.record(event, True)
+        return await self._run_gated(event, self._compute_nights_plan)
+
+    async def _run_gated(self, event: Event, compute):
+        """
+        Run ``compute(event)``, gated by the aggregator interlock.
 
         Hard interlock: we never create a plan while the visibility aggregator is
         running, blocking until it finishes (it only starts when no night is being
@@ -299,7 +321,7 @@ class EngineRT:
             # plans getting slower until something downstream times out.
             try:
                 with timed('engine.plan') as plan:
-                    plans = await self._compute_event_plan(event)
+                    plans = await compute(event)
             except Exception:
                 # `plan.elapsed` is already set: `timed` fills it in its own finally, which
                 # runs before the exception reaches us here.
@@ -317,7 +339,7 @@ class EngineRT:
         finally:
             self.plan_status.finished(error)
 
-    async def _compute_event_start_timeslot(self, event: Event):
+    async def _compute_event_start_timeslot(self, event: Event, night_idx: NightIndex = NightIndex(0)):
         """
         Compute the start timeslot for the given event.
         The start timeslot for each site should be:
@@ -329,17 +351,20 @@ class EngineRT:
 
         Args:
             event (Event): The event to compute the start timeslot for.
+            night_idx (NightIndex): the night planned. The operation process always plans night 0.
 
         Returns:
-            Timeslot: The start timeslot for the event.
+            Timeslot: The start timeslot for the event, as {site: {night_idx: timeslot}}.
         """
         start_timeslot = {}
         async with self.nightly_timeline_store.mutate() as nightly_timeline:
             for site in self.params.sites:
-                night_start, night_end = self.scp.collector.get_night_length(site, 0)
-                nightly_timeline.set_night_length(0, site, night_start, night_end)
-                nightly_timeline.set_twilights(0, site, *self.scp.collector.get_twilights(site, 0))
-                nightly_timeline.set_custom_night_times(0, site, *self.scp.collector.get_custom_night_times(site, 0))
+                night_start, night_end = self.scp.collector.get_night_length(site, night_idx)
+                nightly_timeline.set_night_length(night_idx, site, night_start, night_end)
+                nightly_timeline.set_twilights(night_idx, site, *self.scp.collector.get_twilights(site, night_idx))
+                nightly_timeline.set_custom_night_times(
+                    night_idx, site, *self.scp.collector.get_custom_night_times(site, night_idx)
+                )
 
                 time_slot_length = self.scp.collector.time_slot_length.to_datetime()
                 event_timeslot = event.to_timeslot_idx(night_start, time_slot_length)
@@ -358,7 +383,7 @@ class EngineRT:
                     f"Computing plan for site {site.name} starting on timeslot: {event_timeslot if event_timeslot > 0 else 0}, "
                     f"night_start={night_start}, event_time={event.time}"
                 )
-                start_timeslot[site] = {np.int64(0): event_timeslot if event_timeslot > 0 else 0}
+                start_timeslot[site] = {night_idx: event_timeslot if event_timeslot > 0 else 0}
 
         return start_timeslot
 
@@ -386,6 +411,69 @@ class EngineRT:
                     )
                     continue
                 visit.observation = original
+
+    def _charge_night(self, plans) -> None:
+        """
+        Time accounting for a whole night's plans, as if every visit had been observed, as the
+        batch Engine does at the end of each night: the Collector marks the atoms done, the
+        observations observed (or partly) and the time used by their programs, so the next
+        night's selection only sees what is left.
+
+        Args:
+            plans (Plans): one night's plans, already pointing at the Collector's observations.
+        """
+        collector = self.scp.collector
+        for site in self.params.sites:
+            collector.time_accountant.set_current(site, plans.night_idx)
+            collector.time_accountant.clear_all_dirty()
+            collector.time_accounting(plans=plans, sites=frozenset({site}))
+
+    def _plan_and_charge_night(self, start_timeslot, night_idx: NightIndex):
+        """Plan one night as the operation process does, then charge it. Blocking: run it in a thread."""
+        plans = self.scp.run_rt(start_timeslot, night_idx=night_idx)
+        self._drop_pseudo_time_accounting(plans)
+        self._charge_night(plans)
+        return plans
+
+    async def _compute_nights_plan(self, event: Event):
+        """
+        Plan every night of ``params.night_indices`` in turn, each from what the previous ones
+        left (see plan_nights).
+
+        Args:
+            event (Event): what asked for the plans; every night starts as it says (time None:
+                the start of the night).
+        Returns:
+            NewNightPlans: the plans of every night, with their summary.
+        """
+        await self.build()
+        await self.clear_timelines_if_needed()
+        # The current conditions stand in for every night's: the weather service has no forecast.
+        await self.init_variant()
+        collector = self.scp.collector
+
+        for night_idx in sorted(self.params.night_indices):
+            start_timeslot = await self._compute_event_start_timeslot(event, night_idx)
+            plans = await asyncio.to_thread(self._plan_and_charge_night, start_timeslot, night_idx)
+            async with self.nightly_timeline_store.mutate() as nightly_timeline:
+                for site in self.params.sites:
+                    nightly_timeline.add(night_idx, site, start_timeslot[site][night_idx], event, plans.plans[site])
+                    nightly_timeline.calculate_time_losses(night_idx, site)
+            _logger.info(
+                f"Night {night_idx + 1} of {len(self.params.night_indices)} planned: "
+                + ", ".join(f"{site.name} {len(plans.plans[site].visits)} visits" for site in self.params.sites)
+            )
+
+        async with self.nightly_timeline_store.mutate() as nightly_timeline:
+            run_summary = StatCalculator.calculate_stitched_timeline_stats(
+                nightly_timeline, self.params.night_indices, self.params.sites, collector, self.scp.ranker
+            )
+            s_timelines = SNightTimelines.from_computed_stitched_timelines(nightly_timeline, collector.get_program)
+        response = NewNightPlans(
+            night_plans=s_timelines, plans_summary=SRunSummary.from_computed_run_summary(run_summary)
+        )
+        self.plan_archive.record_plan(event, response, PlanStatus.IN_EFFECT)
+        return response
 
     async def _compute_event_plan(self, event: Event):
         """
