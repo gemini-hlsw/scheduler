@@ -185,6 +185,25 @@ async def test_a_plan_is_stored_with_its_event_and_then_its_decision(monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_a_plan_from_the_start_of_night_is_stored_with_the_time_it_was_asked():
+    """A simulation run's event carries no time (it plans from the start of the night), but
+    event_time cannot be null: the plan is stored with the time it was recorded."""
+    statements = []
+    event = OnDemandScheduleEvent(site=None, time=None, description='Simulation run', requested_by_user=True)
+    with patch.object(plan_archive, 'session_scope', _recording_scope(statements)):
+        archive = PlanArchive(enabled=True)
+        before = datetime.now(UTC)
+        archive.record_plan(event, _plans(), PlanStatus.IN_EFFECT)
+        await archive.flush()
+        after = datetime.now(UTC)
+
+    (insert,) = statements
+    event_time = insert.compile(dialect=postgresql.dialect()).params['event_time']
+    assert event_time is not None
+    assert before <= event_time <= after
+
+
+@pytest.mark.asyncio
 async def test_a_replaced_proposal_is_marked_superseded():
     statements = []
     with patch.object(plan_archive, 'session_scope', _recording_scope(statements)):

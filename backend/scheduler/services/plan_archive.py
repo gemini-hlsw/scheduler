@@ -150,7 +150,9 @@ class PlanArchive:
             'mode': modes.app_mode.value,
             'event_type': type(event).__name__,
             'event_description': str(event.description),
-            'event_time': event.time,
+            # An event with no time (a plan from the start of the night, as a simulation run
+            # asks for) happened when it was recorded: the column cannot be null.
+            'event_time': event.time if event.time is not None else datetime.now(timezone.utc),
             'event_site': site.name if site is not None else None,
             'night_date': _night_date(night_plans),
             'status': status.value,
