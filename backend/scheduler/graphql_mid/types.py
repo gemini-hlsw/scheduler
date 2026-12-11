@@ -96,6 +96,14 @@ class SRequiredConditions:
 
 
 @strawberry.type
+class VisibleInterval:
+    """A contiguous window of visibility, in UTC."""
+
+    start: datetime
+    end: datetime
+
+
+@strawberry.type
 class SVisit:
     """
     Represents a visit as part of a nightly Plan at a Site.
@@ -129,6 +137,11 @@ class SVisit:
     # done together. Null when the observation was scheduled on its own.
     group_id: Optional[str] = None
     group_name: Optional[str] = None
+    # When the observation is allowed to be observed this night (sky brightness, airmass / hour
+    # angle, timing windows), and how many of those minutes are left from the visit's start.
+    # Null when the target info was not available.
+    visible_windows: Optional[List[VisibleInterval]] = None
+    remaining_visible_minutes: Optional[int] = None
 
     @staticmethod
     def from_computed_visit(
@@ -150,6 +163,19 @@ class SVisit:
 
         step_start = visit.step_start_idx + 1 if visit.step_start_idx is not None else -1
         step_end = step_start + visit.step_count - 1 if visit.step_count is not None else -1
+
+        visible_windows = None
+        remaining_visible_minutes = None
+        if visit.visible_windows is not None:
+            visible_windows = [
+                VisibleInterval(start=s.astimezone(utc), end=e.astimezone(utc)) for s, e in visit.visible_windows
+            ]
+            remaining = sum(
+                (e - max(s, visit.start_time) for s, e in visit.visible_windows if e > visit.start_time),
+                timedelta(),
+            )
+            remaining_visible_minutes = int(remaining.total_seconds() // 60)
+
         return SVisit(
             start_time=visit.start_time.astimezone(utc),
             end_time=end_time.astimezone(utc),
@@ -175,6 +201,8 @@ class SVisit:
             explore_url=explore_url,
             group_id=visit.group_id,
             group_name=visit.group_name,
+            visible_windows=visible_windows,
+            remaining_visible_minutes=remaining_visible_minutes,
         )
 
     @staticmethod
@@ -831,14 +859,6 @@ class ObservationCoveragePage:
             night_date=page.night_date,
             odb_read_at=page.odb_read_at,
         )
-
-
-@strawberry.type
-class VisibleInterval:
-    """A contiguous window of visibility, in UTC."""
-
-    start: datetime
-    end: datetime
 
 
 @strawberry.type

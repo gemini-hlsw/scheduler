@@ -24,6 +24,8 @@ import { AiOutlineLoading3Quarters } from "react-icons/ai";
 import { IoHourglassOutline } from "react-icons/io5";
 import { format } from "date-fns";
 import { tz } from "@date-fns/tz";
+import { VisibleWindows } from "./VisibleWindows";
+import { formatMinutes } from "../Visibility/format";
 
 function VisitRow({
   visit,
@@ -134,6 +136,12 @@ function VisitRow({
         {format(new Date(visit.startTime), "yyyy-MM-dd HH:mm:ss", {
           in: tz(timeZone),
         })}
+      </TableCell>
+      <TableCell className="font-mono">
+        <VisibleWindows windows={visit.visibleWindows} timeZone={timeZone} />
+      </TableCell>
+      <TableCell className="whitespace-nowrap">
+        {formatMinutes(visit.remainingVisibleMinutes)}
       </TableCell>
       <TableCell>{visit.atomStartIdx}</TableCell>
       <TableCell>{visit.atomEndIdx}</TableCell>
@@ -319,6 +327,9 @@ export default function TimeEntry({
             <TableHead></TableHead>
             <TableHead></TableHead>
             <TableHead className="text-center" colSpan={2}>
+              Visibility
+            </TableHead>
+            <TableHead className="text-center" colSpan={2}>
               Atom
             </TableHead>
             <TableHead className="text-center" colSpan={2}>
@@ -346,6 +357,8 @@ export default function TimeEntry({
             <TableHead>Group</TableHead>
             <TableHead>Band</TableHead>
             <TableHead>Start Time</TableHead>
+            <TableHead>Allowed Window</TableHead>
+            <TableHead>Time Left</TableHead>
             <TableHead>Start</TableHead>
             <TableHead>End</TableHead>
             <TableHead>Start</TableHead>
