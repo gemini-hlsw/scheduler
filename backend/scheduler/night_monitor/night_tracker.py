@@ -5,7 +5,7 @@ import asyncio
 from datetime import datetime, timedelta, UTC
 from typing import FrozenSet, List
 from lucupy import sky
-from lucupy.minimodel import Site
+from lucupy.minimodel import ALL_SITES, Site
 from astropy.time import Time
 from scheduler.core.events.queue.events import (
     NightEvent,
@@ -73,7 +73,7 @@ class NightTracker:
 
         # Add end of night event
         sorted_events.append(
-            EndOfNightEvent(description="End of Night", time=end_of_night, site="Both"),
+            EndOfNightEvent(description="End of Night", time=end_of_night, site=ALL_SITES),
         )
         return sorted_events
 
