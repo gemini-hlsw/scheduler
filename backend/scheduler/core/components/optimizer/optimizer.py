@@ -2,7 +2,7 @@
 # For license information see LICENSE or https://opensource.org/licenses/BSD-3-Clause
 
 from datetime import datetime
-from typing import List, Mapping, Optional
+from typing import FrozenSet, List, Mapping, Optional
 
 from scheduler.core.calculations.selection import Selection
 from scheduler.core.components.optimizer.base import BaseOptimizer
@@ -33,7 +33,12 @@ class Optimizer:
         self.period = None
         self.night_events = None
 
-    def schedule(self, selection: Selection, ongoing: Optional[Mapping[ObservationID, datetime]] = None) -> List[Plans]:
+    def schedule(
+        self,
+        selection: Selection,
+        ongoing: Optional[Mapping[ObservationID, datetime]] = None,
+        group_kept: FrozenSet[ObservationID] = frozenset(),
+    ) -> List[Plans]:
         """
         The night_indices are guaranteed to be a contiguous, sorted set by Selector.select.
         If they are not, this method will cause problems.
@@ -41,11 +46,13 @@ class Optimizer:
         Args:
             ongoing (Optional[Mapping[ObservationID, datetime]]): observations being executed, with their
                 expected end. The plan treats them as done.
+            group_kept (FrozenSet[ObservationID]): those of ``ongoing`` whose consecutive AND group the
+                plan in effect keeps after them; the whole group is treated as done.
         """
         self.selection = selection
         self.algorithm.setup(selection)
         if ongoing:
-            self.algorithm.charge_ongoing(ongoing)
+            self.algorithm.charge_ongoing(ongoing, group_kept)
         self.night_events = selection.night_events
 
         # Create set of plans for the amount of nights

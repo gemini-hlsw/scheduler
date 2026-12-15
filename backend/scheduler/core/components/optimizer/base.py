@@ -4,7 +4,7 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import timedelta, datetime
-from typing import final, List, Mapping
+from typing import final, FrozenSet, List, Mapping
 
 from lucupy.minimodel import ObservationID
 from lucupy.types import Interval
@@ -60,7 +60,9 @@ class BaseOptimizer(ABC):
     @abstractmethod
     def setup(self, selection: Selection): ...
 
-    def charge_ongoing(self, ongoing: Mapping[ObservationID, datetime]) -> None:
+    def charge_ongoing(
+        self, ongoing: Mapping[ObservationID, datetime], group_kept: FrozenSet[ObservationID] = frozenset()
+    ) -> None:
         """Treat observations being executed as done by their expected end. Called after setup."""
         raise NotImplementedError(f'{type(self).__name__} cannot account for executing observations.')
 

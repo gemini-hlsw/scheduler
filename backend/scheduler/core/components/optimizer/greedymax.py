@@ -109,7 +109,9 @@ class GreedyMaxOptimizer(BaseOptimizer):
             self.obs_in_plan[site] = {}
         return self
 
-    def charge_ongoing(self, ongoing: Mapping[ObservationID, datetime]) -> None:
+    def charge_ongoing(
+        self, ongoing: Mapping[ObservationID, datetime], group_kept: FrozenSet[ObservationID] = frozenset()
+    ) -> None:
         """
         Treat observations being executed as done by their expected end.
 
@@ -128,10 +130,24 @@ class GreedyMaxOptimizer(BaseOptimizer):
                 continue
             group_data, obs = found
 
-            cumul_seq = obs.cumulative_exec_times()
-            if cumul_seq[-1] > ZeroTime:
-                self._charge_time(obs, atom_start=self._first_nonzero_time_idx(cumul_seq))
-            group_data.group.number_observed += 1
+            group = group_data.group
+            consec_and = (
+                obs_id in group_kept
+                and group.is_scheduling_group()
+                and group.group_option in [AndOption.CONSEC_ORDERED, AndOption.CONSEC_ANYORDER]
+            )
+            # A consecutive AND group runs as one: when the plan in effect keeps the rest of it after the
+            # ongoing observation (OngoingObservation.group_end), this plan starts after it, so all of it
+            # counts as done. Bumping number_observed by one would leave the group in the list and its
+            # rest planned again. Not kept (started off-plan, partly placed): the rest stays plannable.
+            for charged in group.observations() if consec_and else [obs]:
+                cumul_seq = charged.cumulative_exec_times()
+                if cumul_seq[-1] > ZeroTime:
+                    self._charge_time(charged, atom_start=self._first_nonzero_time_idx(cumul_seq))
+            if consec_and:
+                group.number_observed = group.number_to_observe
+            else:
+                group.number_observed += 1
             max_group_info = MaxGroup(
                 group_data=group_data,
                 max_score=0.0,
