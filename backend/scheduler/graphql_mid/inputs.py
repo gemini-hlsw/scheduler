@@ -7,9 +7,27 @@ import strawberry  # noqa
 from strawberry.file_uploads import Upload  # noqa
 from typing import Optional, List
 
+from lucupy.minimodel import Site
+
 from .scalars import Sites
 from scheduler.core.builder.modes import SchedulerModes
 from scheduler.core.components.ranker import RankerName
+
+
+@strawberry.input
+class SimWeatherChangeInput:
+    """
+    The weather at a site from a given time on, for a simulation run (see simulationWeatherChanges).
+    IQ, CC and WV are percentiles as fractions (0.7 is IQ70); WV null is WV ANY.
+    """
+
+    site: strawberry.enum(Site)
+    time: datetime
+    iq: float
+    cc: float
+    wv: Optional[float] = None
+    wind_direction: float = 0.0
+    wind_speed: float = 0.0
 
 
 @strawberry.input
@@ -34,6 +52,9 @@ class CreateNewScheduleInput:
     # Which Ranker scores this run. VALIDATION only; null uses config.ranker.name.
     # Note the *_power fields mean different things per Ranker - see RankerParameters.
     ranker: Optional[RankerName] = None
+    # SIMULATION only: the run's weather. A change at a night's start sets the conditions the
+    # night starts with; one during a night plans its site again. Null: the current weather.
+    weather_changes: Optional[List[SimWeatherChangeInput]] = None
 
 
 @strawberry.input

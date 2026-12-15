@@ -1,7 +1,7 @@
 # Copyright (c) 2016-2024 Association of Universities for Research in Astronomy, Inc. (AURA)
 # For license information see LICENSE or https://opensource.org/licenses/BSD-3-Clause
 import asyncio
-from typing import AsyncGenerator, Dict, Optional
+from typing import AsyncGenerator, Dict, List, Optional
 from datetime import date, datetime, UTC
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -10,7 +10,18 @@ import numpy as np
 import strawberry  # noqa
 from strawberry.scalars import JSON
 from astropy.time import Time
-from lucupy.minimodel import ALL_SITES, TimeslotIndex, NightIndex, VariantSnapshot
+import astropy.units as u
+from astropy.coordinates import Angle
+from lucupy.minimodel import (
+    ALL_SITES,
+    CloudCover,
+    ImageQuality,
+    Site,
+    TimeslotIndex,
+    NightIndex,
+    VariantSnapshot,
+    WaterVapor,
+)
 from pydantic import ValidationError
 
 from scheduler.context import schedule_id_var
@@ -19,6 +30,14 @@ from scheduler.core.builder.modes import SchedulerModes
 from scheduler.core.components.ranker import RankerParameters
 from scheduler.engine import Engine, SchedulerParameters
 from scheduler.engine.simulation_run import run_simulation_plan
+from scheduler.engine.simulated_weather import (
+    WeatherChange,
+    align_to_first_night,
+    assign_weather_changes,
+    bundled_weather_csv,
+    read_weather_csv,
+    run_night_windows,
+)
 from scheduler.orchestration import process_manager
 from scheduler.services.logger_factory import create_logger
 from scheduler.shared_queue import (
@@ -67,8 +86,9 @@ from .types import (
     PlanDecision,
     GeneratedPlanNight,
     GeneratedPlanSummary,
+    SimWeatherChange,
 )
-from .inputs import CreateNewScheduleInput
+from .inputs import CreateNewScheduleInput, SimWeatherChangeInput
 
 from ..core.plans import NightStats
 from ..engine.params import build_params_store, default_night
@@ -156,6 +176,22 @@ def _check_operation_request(request: str) -> None:
         )
 
 
+def _weather_changes(changes: Optional[List[SimWeatherChangeInput]]) -> List[WeatherChange]:
+    """The weather changes of a run request, as the engine takes them."""
+    result = []
+    for c in changes or []:
+        time = c.time if c.time.tzinfo is not None else c.time.replace(tzinfo=UTC)
+        variant = VariantSnapshot(
+            iq=ImageQuality(c.iq),
+            cc=CloudCover(c.cc),
+            wv=WaterVapor(1.0 if c.wv is None else c.wv),
+            wind_dir=Angle(c.wind_direction, unit=u.deg),
+            wind_spd=c.wind_speed * (u.m / u.s),
+        )
+        result.append(WeatherChange(site=Site[c.site.name], time=time, variant=variant))
+    return result
+
+
 def _scheduler_params(new_schedule_input: CreateNewScheduleInput) -> SchedulerParameters:
     """The SchedulerParameters of a run requested through runSchedule."""
     start = datetime.fromisoformat(new_schedule_input.start_time).replace(tzinfo=ZoneInfo("UTC"))
@@ -184,6 +220,8 @@ def _scheduler_params(new_schedule_input: CreateNewScheduleInput) -> SchedulerPa
             )
         if new_schedule_input.sites != ALL_SITES:
             raise ValueError('A simulation run plans both sites, as the operation process does.')
+    elif new_schedule_input.weather_changes:
+        raise ValueError('Only a simulation run takes weather changes.')
 
     return SchedulerParameters(
         start,
@@ -242,6 +280,40 @@ class Query:
             )
         )
         return 'Plan is on the queue in the Operation Process!'
+
+    @strawberry.field
+    async def simulation_weather_changes(
+        self,
+        start_time: str,
+        num_nights: int,
+        use_server_files: bool = True,
+        gn_csv: Optional[str] = None,
+        gs_csv: Optional[str] = None,
+        align_to_run: bool = False,
+    ) -> List[SimWeatherChange]:
+        """
+        The weather changes a simulation run starting at ``startTime`` for ``numNights`` nights
+        would get from weather CSVs (validation's format), and what it would do with each: set
+        the conditions a night starts with, plan a site again during a night, or ignore it. For
+        checking them before sending them with runSchedule.
+
+        Args:
+            use_server_files: read the server's simulation weather files for both sites.
+                False: read only the CSVs given (gnCsv, gsCsv).
+            align_to_run: move the changes by whole days, so the first night in the files is
+                the run's first night.
+        """
+        if num_nights < 1:
+            raise ValueError('A simulation run plans at least one night.')
+        start = datetime.fromisoformat(start_time).replace(tzinfo=ZoneInfo("UTC"))
+        csvs = {Site.GN: gn_csv, Site.GS: gs_csv}
+        if use_server_files:
+            csvs = {site: bundled_weather_csv(site) for site in ALL_SITES}
+        changes = [c for site, text in csvs.items() if text for c in read_weather_csv(text, site)]
+        windows = await asyncio.to_thread(run_night_windows, start, range(num_nights), ALL_SITES)
+        if align_to_run:
+            changes = align_to_first_night(changes, windows)
+        return [SimWeatherChange.from_assigned(a) for a in assign_weather_changes(changes, windows)]
 
     @strawberry.field
     async def plan_status(self) -> PlanStatusResponse:
@@ -437,7 +509,12 @@ class Subscription:
             if params.mode is SchedulerModes.SIMULATION:
                 # The operation pipeline (EngineRT), private to this run. It runs on the loop:
                 # its CPU-bound steps already go to threads, and the GPP client is per loop.
-                result = await run_simulation_plan(params, run_id, _requested_by(info))
+                result = await run_simulation_plan(
+                    params,
+                    run_id,
+                    _requested_by(info),
+                    weather_changes=_weather_changes(new_schedule_input.weather_changes),
+                )
             else:
                 result = await asyncio.to_thread(sync_schedule, params)
         except asyncio.CancelledError:

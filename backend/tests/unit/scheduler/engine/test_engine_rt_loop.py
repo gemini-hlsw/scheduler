@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from lucupy.minimodel import ObservationID, Site
 
+from scheduler.core.builder.modes import SchedulerModes
 from scheduler.core.events.queue.events import OnDemandScheduleEvent, OngoingObservation
 from scheduler.engine.engineRT import EngineRT
 
@@ -56,6 +57,7 @@ def _timeline_store() -> MagicMock:
 def _engine() -> EngineRT:
     params = MagicMock()
     params.sites = _SITES
+    params.mode = SchedulerModes.OPERATION
     return EngineRT(
         params,
         scheduler_queue=MagicMock(),
@@ -88,7 +90,7 @@ def _stub_plan_pipeline(engine: EngineRT, run_rt):
 async def test_run_rt_does_not_run_on_the_loop_thread():
     ran_on = {}
 
-    def run_rt(_start_timeslot, _ongoing):
+    def run_rt(_start_timeslot, _ongoing, night_idx=0):
         ran_on["thread"] = threading.get_ident()
         return MagicMock()
 
@@ -118,7 +120,9 @@ async def test_the_loop_keeps_running_while_a_plan_computes():
             await asyncio.sleep(0.01)
             ticks += 1
 
-    stats, timelines, summary, plans = _stub_plan_pipeline(engine, lambda _s, _o: (time.sleep(0.3), MagicMock())[1])
+    stats, timelines, summary, plans = _stub_plan_pipeline(
+        engine, lambda _s, _o, night_idx=0: (time.sleep(0.3), MagicMock())[1]
+    )
     task = asyncio.create_task(ticker())
     try:
         with stats, timelines, summary, plans:
@@ -134,7 +138,7 @@ async def test_executing_observations_reach_the_optimizer_as_done():
     # The queue stamps what each site is executing; the plan must not schedule it again.
     received = {}
 
-    def run_rt(_start_timeslot, ongoing):
+    def run_rt(_start_timeslot, ongoing, night_idx=0):
         received["ongoing"] = ongoing
         return MagicMock()
 

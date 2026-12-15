@@ -20,6 +20,7 @@ export const runScheduleSubscription = graphql(`
     $visPower: Float
     $ranker: RankerName
     $programs: [String!]!
+    $weatherChanges: [SimWeatherChangeInput!]
   ) {
     runSchedule(
       newScheduleInput: {
@@ -37,6 +38,7 @@ export const runScheduleSubscription = graphql(`
         semesterVisibility: $semesterVisibility
         numNightsToSchedule: $numNightsToSchedule
         programs: $programs
+        weatherChanges: $weatherChanges
       }
     ) {
       __typename

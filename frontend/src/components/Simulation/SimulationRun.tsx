@@ -22,6 +22,14 @@ import { ProgramSelectorDialog } from "../ControlPanel/ProgramSelectorDialog";
 import SummaryTable from "../SummaryTable/SummaryTable";
 import Results from "../Results/Results";
 import { RunSummary } from "../../types";
+import {
+  NO_WEATHER,
+  type WeatherChangeRow,
+  type WeatherSelection,
+  WeatherChangesDialog,
+  toWeatherChangeInputs,
+  usedChanges,
+} from "./WeatherChangesDialog";
 
 const { clientName, tab } = SIMULATION_BACKEND;
 
@@ -58,6 +66,9 @@ export function SimulationRunControls() {
   // shared with other browsers.
   const [deselected, setDeselected] = useState<Set<string>>(new Set());
   const [nights, setNights] = useState(1);
+  // The run's weather: read from CSVs and checked in the weather dialog.
+  const [weather, setWeather] = useState<WeatherSelection>(NO_WEATHER);
+  const [weatherRows, setWeatherRows] = useState<WeatherChangeRow[]>([]);
   // The server plans no more nights than the visibility range holds.
   const rangeNights =
     date?.from && date?.to ? differenceInCalendarDays(date.to, date.from) : 0;
@@ -129,6 +140,10 @@ export function SimulationRunControls() {
           numNightsToSchedule: nights,
           semesterVisibility: false,
           programs: selectedIds,
+          // Null: every night starts with the current weather.
+          weatherChanges: weather.source
+            ? toWeatherChangeInputs(usedChanges(weatherRows, weather.excluded))
+            : null,
         },
       })
       .subscribe({
@@ -178,6 +193,15 @@ export function SimulationRunControls() {
         full={true}
         loading={programsLoading}
         onOpen={() => refetch()}
+      />
+      <WeatherChangesDialog
+        startTime={date?.from ? toUtcIsoString(date.from) : null}
+        nights={nights}
+        clientName={clientName}
+        selection={weather}
+        setSelection={setWeather}
+        onRows={setWeatherRows}
+        full={true}
       />
       <RunButton
         loadingPlan={simRunLoading}

@@ -19,6 +19,7 @@ __all__ = [
     'SchedulerModes',
     'RealtimeProfile',
     'REALTIME_MODES',
+    'SIMULATION_RUN_PROFILE',
     'realtime_profile',
     'dispatch_with',
 ]
@@ -81,12 +82,39 @@ class RealtimeProfile:
     plan_only_on_request: bool
     # At the end of the night the process waits for the next night (True) or stops (False).
     continue_after_night_end: bool
+    # How the pipeline learns what has been observed. True: it is built again from the ODB for
+    # every plan, and reads the current weather each time. False: it is built once (call
+    # EngineRT.prepare), and each plan a site gives up is charged with time accounting as if
+    # observed: up to the next plan of the site, or to the end of its night.
+    rebuild_on_every_plan: bool = True
+    # A night's later plans wait for an operator to accept them (True) or take effect at once (False).
+    propose_replans: bool = True
+    # Plans are published (True): the Night Monitor follows them, every UI gets them, the plan
+    # archive keeps each one, a failed plan is reported to the UIs and the night's timeline is
+    # cleared when it ends. False: they stay in the engine's timeline, which outlives the night,
+    # for the caller to read once the run ends (EngineRT.night_plans), and a failure ends the run.
+    publish_plans: bool = True
+    # The process stops once its queue is empty (True) instead of waiting for more events.
+    stop_when_idle: bool = False
 
 
 _OPERATION_PROFILE = RealtimeProfile(
     real_time_events=True,
     plan_only_on_request=True,
     continue_after_night_end=True,
+)
+
+# A one-off simulation run (engine/simulation_run.py): the same engine and event loop, fed from
+# a queue filled with all its events at once, ordered by time. Every event inside a night plans,
+# the pipeline is built once for all its nights, and the plans only go back to the caller.
+SIMULATION_RUN_PROFILE = RealtimeProfile(
+    real_time_events=False,
+    plan_only_on_request=False,
+    continue_after_night_end=True,
+    rebuild_on_every_plan=False,
+    propose_replans=False,
+    publish_plans=False,
+    stop_when_idle=True,
 )
 
 _REALTIME_PROFILES = {

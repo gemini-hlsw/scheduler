@@ -913,3 +913,51 @@ class GeneratedPlanSummary:
             decided_by=row.decided_by,
             decided_at=row.decided_at,
         )
+
+
+from scheduler.engine.simulated_weather import AssignedWeatherChange, WeatherChangeKind  # noqa: E402
+
+SimWeatherChangeKind = strawberry.enum(
+    WeatherChangeKind,
+    name='SimWeatherChangeKind',
+    description='What a simulation run does with a weather change.',
+)
+
+
+@strawberry.type
+class SimWeatherChange:
+    """
+    A weather change of a simulation run, and what the run will do with it: the night it starts,
+    a new plan during a night, or nothing. IQ, CC and WV are percentiles as fractions.
+    """
+
+    site: strawberry.enum(Site)
+    time: datetime
+    # The night of the file it was read from, after any alignment, as a local date.
+    local_night: Optional[date]
+    iq: float
+    cc: float
+    wv: float
+    wind_direction: float
+    wind_speed: float
+    kind: SimWeatherChangeKind
+    # The run's night (0 is the first), when it is used.
+    night_index: Optional[int]
+    note: str
+
+    @staticmethod
+    def from_assigned(a: AssignedWeatherChange) -> 'SimWeatherChange':
+        change, variant = a.change, a.change.variant
+        return SimWeatherChange(
+            site=change.site,
+            time=change.time,
+            local_night=change.local_night,
+            iq=float(variant.iq.value),
+            cc=float(variant.cc.value),
+            wv=float(variant.wv.value),
+            wind_direction=float(variant.wind_dir.to_value(u.deg)),
+            wind_speed=float(variant.wind_spd.to_value(u.m / u.s)),
+            kind=a.kind,
+            night_index=int(a.night_idx) if a.night_idx is not None else None,
+            note=a.note,
+        )

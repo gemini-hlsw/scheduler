@@ -3,6 +3,8 @@
 
 import asyncio
 import inspect
+import itertools
+from datetime import datetime, UTC
 from typing import Callable
 
 from scheduler.graphql_mid.types import NewPlansRT
@@ -15,8 +17,25 @@ _logger = logger_factory.create_logger(__name__)
 
 
 class SchedulerQueue:
-    def __init__(self):
-        self._queue = asyncio.Queue()
+    def __init__(self, time_ordered: bool = False):
+        """
+        Args:
+            time_ordered: hand events out by their time (True), so events added ahead of time
+                (a simulation run adds all of its own at once) come out as they would happen;
+                at the same time, in the order they were added. False: in the order they were
+                added, as they arrive in operation.
+        """
+        self._time_ordered = time_ordered
+        self._queue = asyncio.PriorityQueue() if time_ordered else asyncio.Queue()
+        self._added = itertools.count()
+
+    def empty(self) -> bool:
+        """Whether no event is waiting."""
+        return self._queue.empty()
+
+    async def get(self) -> Event:
+        item = await self._queue.get()
+        return item[-1] if self._time_ordered else item
 
     async def add_schedule_event(self, event: Event):
         """
@@ -28,7 +47,12 @@ class SchedulerQueue:
         if event is None:
             _logger.error("Attempted to add a None event to the scheduler queue. Event will be ignored.")
             return
-        self._queue.put_nowait(event)
+        if self._time_ordered:
+            # An event with no time means now: before any event still to come.
+            when = event.time if event.time is not None else datetime.min.replace(tzinfo=UTC)
+            self._queue.put_nowait((when, next(self._added), event))
+        else:
+            self._queue.put_nowait(event)
         _logger.info(f"Sent Scheduler event: {event.description} ")
 
     async def consume_events(self, callback: Callable[[Event], NewPlansRT]):
@@ -39,7 +63,7 @@ class SchedulerQueue:
             callback: Async function to process each event
         """
 
-        event = await self._queue.get()
+        event = await self.get()
         try:
             _logger.info(f"Received Scheduler event: {event.description} at {event.time} ")
 

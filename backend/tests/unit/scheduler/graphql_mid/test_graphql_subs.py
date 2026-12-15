@@ -1,5 +1,5 @@
 import pytest
-from lucupy.minimodel import ALL_SITES
+from lucupy.minimodel import ALL_SITES, Site
 
 
 RUN_SCHEDULE_SUB = """
@@ -342,3 +342,39 @@ async def test_concurrent_runs_only_reach_their_own_subscriber(set_observatory_p
     assert run.call_count == 2
     assert got[0].data["runSchedule"]["__typename"] == "NewNightPlans"
     assert got[1].data["runSchedule"] == {"__typename": "NightPlansError", "error": "second run"}
+
+
+@pytest.mark.asyncio
+async def test_a_simulation_run_gets_its_weather_changes(set_observatory_properties, scheduler_schema):
+    from unittest.mock import AsyncMock, patch
+
+    from scheduler.core.builder.modes import SchedulerModes
+
+    weather = """, weatherChanges: [
+        {site: GS, time: "2018-10-22T02:30:00-03:00", iq: 0.7, cc: 0.5, windDirection: 270, windSpeed: 5},
+        {site: GN, time: "2018-10-21T23:30:00-10:00", iq: 0.2, cc: 0.8, wv: 0.5}
+    ]"""
+    query = _run_schedule_sub(weather, mode="SIMULATION", sites="ALL_SITES")
+    with (
+        patch("scheduler.core.builder.modes.app_mode", SchedulerModes.SIMULATION),
+        patch("scheduler.graphql_mid.schema.run_simulation_plan", new=AsyncMock(return_value=_fake_plans())) as rt,
+    ):
+        result = await _first_result(scheduler_schema, query)
+
+    assert result.data["runSchedule"]["__typename"] == "NewNightPlans", result
+    gs, gn = rt.call_args.kwargs["weather_changes"]
+    assert (gs.site, gs.time.utcoffset().total_seconds(), gs.variant.iq.value, gs.variant.wv.value) == (
+        Site.GS,
+        -3 * 3600,
+        0.7,
+        1.0,  # No WV given: WV ANY.
+    )
+    assert (gn.site, gn.variant.cc.value, gn.variant.wv.value) == (Site.GN, 0.8, 0.5)
+
+
+@pytest.mark.asyncio
+async def test_only_a_simulation_run_takes_weather_changes(set_observatory_properties, scheduler_schema):
+    weather = ', weatherChanges: [{site: GN, time: "2018-10-21T23:30:00-10:00", iq: 0.2, cc: 0.8}]'
+    result = await _first_result(scheduler_schema, _run_schedule_sub(weather))
+    assert result.data["runSchedule"]["__typename"] == "NightPlansError"
+    assert "weather changes" in result.data["runSchedule"]["error"]

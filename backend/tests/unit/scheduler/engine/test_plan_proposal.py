@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from lucupy.minimodel import Site
 
+from scheduler.core.builder.modes import SchedulerModes
 from scheduler.core.events.queue.events import EndOfNightEvent, OnDemandScheduleEvent
 from scheduler.engine.engineRT import EngineRT, PlanProposal, StaleProposalError
 from scheduler.services.plan_archive import PlanArchive, PlanStatus
@@ -58,6 +59,7 @@ def _store(in_effect: bool) -> MagicMock:
 def _engine(store: MagicMock) -> EngineRT:
     params = MagicMock()
     params.sites = [Site.GN]
+    params.mode = SchedulerModes.OPERATION
     engine = EngineRT(
         params,
         scheduler_queue=MagicMock(),
