@@ -118,7 +118,9 @@ async def test_the_loop_keeps_running_while_a_plan_computes():
             await asyncio.sleep(0.01)
             ticks += 1
 
-    stats, timelines, summary, plans = _stub_plan_pipeline(engine, lambda _s, _o, **_k: (time.sleep(0.3), MagicMock())[1])
+    stats, timelines, summary, plans = _stub_plan_pipeline(
+        engine, lambda _s, _o, **_k: (time.sleep(0.3), MagicMock())[1]
+    )
     task = asyncio.create_task(ticker())
     try:
         with stats, timelines, summary, plans:
