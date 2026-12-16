@@ -1,6 +1,7 @@
 # Copyright (c) 2016-2024 Association of Universities for Research in Astronomy, Inc. (AURA)
 # For license information see LICENSE or https://opensource.org/licenses/BSD-3-Clause
 import asyncio
+from contextlib import aclosing
 from typing import AsyncGenerator, Dict, List, Optional
 from datetime import date, datetime, UTC
 from uuid import uuid4
@@ -487,8 +488,9 @@ class Subscription:
         Run a schedule and send its plans, or a NightPlansError, to this subscription alone.
         Each run builds its own pipeline in the server's mode, so it needs no scheduler process
         and never shares state with other users' runs. VALIDATION runs the batch Engine on OCS
-        data; SIMULATION runs the operation pipeline (EngineRT) on GPP data with the SIM
-        services, for one night. A run of any other mode is refused. The run belongs to the
+        data and sends one result; SIMULATION simulates its nights with the operation engine
+        (EngineRT) on GPP data with the SIM services, and sends every plan as it is computed,
+        then all the nights' plans. A run of any other mode is refused. The run belongs to the
         connection that asked for it, so concurrent users never get each other's
         plans and no id has to be agreed on beforehand. Ending the subscription
         stops waiting for the run; the computation itself cannot be interrupted
@@ -507,16 +509,22 @@ class Subscription:
         _logger.info(f"Scheduling run {run_id} started (requested by {_requester(info)})\n{params}")
         try:
             if params.mode is SchedulerModes.SIMULATION:
-                # The operation pipeline (EngineRT), private to this run. It runs on the loop:
-                # its CPU-bound steps already go to threads, and the GPP client is per loop.
-                result = await run_simulation_plan(
-                    params,
-                    run_id,
-                    _requested_by(info),
-                    weather_changes=_weather_changes(new_schedule_input.weather_changes),
-                )
-            else:
-                result = await asyncio.to_thread(sync_schedule, params)
+                # The operation engine, private to this run, sends every plan as it computes it.
+                # It runs on the loop: its CPU-bound steps already go to threads, and the GPP
+                # client is per loop.
+                # Closed with the subscription, which stops the run.
+                async with aclosing(
+                    run_simulation_plan(
+                        params,
+                        run_id,
+                        _requested_by(info),
+                        weather_changes=_weather_changes(new_schedule_input.weather_changes),
+                    )
+                ) as run_plans:
+                    async for plans in run_plans:
+                        yield plans
+                return
+            result = await asyncio.to_thread(sync_schedule, params)
         except asyncio.CancelledError:
             _logger.info(f"Schedule run {run_id} abandoned: its subscriber left.")
             raise

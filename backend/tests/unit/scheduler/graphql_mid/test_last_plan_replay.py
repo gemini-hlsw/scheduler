@@ -102,7 +102,9 @@ def _event():
 @pytest.mark.asyncio
 async def test_the_engine_keeps_the_last_published_plan():
     plans = _plans("kept")
-    await _engine([(_event(), plans), (_event(), None)]).run()
+    # The loop runs until cancelled, as on a shutdown.
+    with pytest.raises(asyncio.CancelledError):
+        await _engine([(_event(), plans), (_event(), None)]).run()
     # An event that did not plan leaves the last plan in place.
     assert last_plan_responses[_ID] is plans
 
@@ -110,5 +112,7 @@ async def test_the_engine_keeps_the_last_published_plan():
 @pytest.mark.asyncio
 async def test_the_end_of_the_night_forgets_the_plan():
     end = EndOfNightEvent(site=None, time=datetime.now(UTC), description="End of night")
-    await _engine([(_event(), _plans("old")), (end, None)]).run()
+    # The loop runs until cancelled, as on a shutdown.
+    with pytest.raises(asyncio.CancelledError):
+        await _engine([(_event(), _plans("old")), (end, None)]).run()
     assert _ID not in last_plan_responses

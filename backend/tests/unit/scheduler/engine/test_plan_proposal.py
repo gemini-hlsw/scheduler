@@ -231,7 +231,10 @@ async def test_a_failed_plan_drops_the_proposal():
     queue.consume_events = AsyncMock(side_effect=[RuntimeError("boom"), asyncio.CancelledError()])
     engine.scheduler_queue = queue
 
-    await engine.run()
+    # The loop runs until cancelled, as on a shutdown.
+
+    with pytest.raises(asyncio.CancelledError):
+        await engine.run()
 
     assert engine.proposal is None
     assert _ID not in pending_plan_responses
@@ -249,7 +252,10 @@ async def test_the_end_of_the_night_expires_the_proposal():
     queue.consume_events = AsyncMock(side_effect=[(end_of_night, None), asyncio.CancelledError()])
     engine.scheduler_queue = queue
 
-    await engine.run()
+    # The loop runs until cancelled, as on a shutdown.
+
+    with pytest.raises(asyncio.CancelledError):
+        await engine.run()
 
     assert engine.proposal is None
     engine.plan_archive.record_expired.assert_called_once_with("p1")

@@ -5,7 +5,8 @@ One-off simulation runs: the operation pipeline (EngineRT) planning one or more 
 request, apart from the server's scheduler process and from every other request.
 """
 
-from typing import Optional, Sequence
+import asyncio
+from typing import AsyncIterator, Optional, Sequence
 
 from lucupy.minimodel import ALL_SITES
 
@@ -14,12 +15,14 @@ from scheduler.core.events.queue import NightlyTimelineStore
 from scheduler.core.events.queue.scheduler_queue_client import SchedulerQueue
 from scheduler.core.events.queue.events import OnDemandScheduleEvent
 from scheduler.night_monitor.event_sources import WeatherEventSource
+from scheduler.graphql_mid.types import NightPlansResponse
 from scheduler.services import logger_factory
+from scheduler.shared_queue import last_plan_responses, pending_plan_responses, plan_response_subscribers
 
 from .engineRT import EngineRT
 from .params import BuildParameters, SchedulerParameters
-from .simulated_weather import WeatherChange, WeatherChangeKind, assign_weather_changes
-from .simulation_events import simulation_run_events
+from .multi_night_manager import MultiNightManager
+from .simulated_weather import WeatherChange
 
 __all__ = ['run_simulation_plan']
 
@@ -32,23 +35,22 @@ async def run_simulation_plan(
     requested_by: str = '',
     weather_source: Optional[WeatherEventSource] = None,
     weather_changes: Sequence[WeatherChange] = (),
-):
+) -> AsyncIterator[NightPlansResponse]:
     """
-    Plan ``params.num_nights_to_schedule`` nights for both sites the way the operation process
-    plans, for this request alone: with the same engine, event loop and rules.
+    Simulate ``params.num_nights_to_schedule`` nights for both sites with the operation engine,
+    for this request alone, sending each plan as soon as it is computed.
 
-    A private EngineRT (SIMULATION_RUN_PROFILE) builds the pipeline once from GPP data
-    (SimulationBuilder, SIM services), so the ODB is read once, and reads the current weather.
-    Its queue is then filled with every event of the run at once (simulation_run_events): each
-    site's evening and morning twilight of every night, the end of every night and the weather
-    changes. The engine's event loop takes them out by time and handles each as operation does,
-    except that every event inside a night plans its site, and each plan a site gives up is
-    charged with time accounting as if observed (up to the next plan, or the end of the night),
-    so later plans only see what is left. Weather stays as the last change left it; until the
-    first one, it is the current weather.
+    A private EngineRT (SIMULATION_RUN_PROFILE) plans one night as the operation process does:
+    it takes the night's events off its queue one at a time (each site's evening and morning
+    twilight, the weather changes, the end of the night), computes a plan for every event inside
+    the night and sends it to its subscribers at once, like operation's plans to the UIs. A
+    MultiNightManager builds the pipeline once from GPP data (SimulationBuilder, SIM services),
+    so the ODB is read once, and runs the engine night after night; each plan a site gives up
+    is charged with time accounting as if observed, so later plans only see what is left. The
+    weather starts as the current one, and stays as each change leaves it.
 
-    It reads the request's own build parameters instead of the server's shared ones, starts from
-    an empty timeline and publishes nothing: the plans only go back to the caller.
+    It reads the request's own build parameters instead of the server's shared ones and starts
+    from an empty timeline, which keeps every night: each plan sent carries the nights before it.
 
     Args:
         params: the run's parameters. Its mode must be SIMULATION, and it plans both sites, as
@@ -60,8 +62,10 @@ async def run_simulation_plan(
             before a night sets the conditions the night starts with, one during a night plans its
             site again from then on, and one outside the run's nights is ignored.
 
-    Returns:
-        NewNightPlans: the plans of every night from ``params.start``.
+    Yields:
+        NewNightPlans after every plan (or NightPlansError for a plan that failed, after which the
+        night goes on, as in operation), then every night's plans once all are simulated, which
+        the plan archive keeps. Closing the generator stops the run.
     """
     if params.mode is not SchedulerModes.SIMULATION:
         raise ValueError(f'A simulation run cannot run in {params.mode.name} mode.')
@@ -75,10 +79,11 @@ async def run_simulation_plan(
         program_list=params.programs_list,
     )
     queue = SchedulerQueue(time_ordered=True)
+    process_id = f'simulation-run-{run_id}'
     engine = EngineRT(
         params,
         scheduler_queue=queue,
-        process_id=f'simulation-run-{run_id}',
+        process_id=process_id,
         weather_source=weather_source if weather_source is not None else WeatherEventSource(None),
         nightly_timeline_store=NightlyTimelineStore(),
         build_params=build_params,
@@ -92,22 +97,27 @@ async def run_simulation_plan(
         time=None,
         requested_by_user=True,
     )
-    await engine.prepare(event)
 
-    windows = engine.night_windows()
-    used = []
-    for assigned in assign_weather_changes(weather_changes, windows):
-        if assigned.kind is WeatherChangeKind.IGNORED:
-            _logger.info(
-                f'Weather change at {assigned.change.site.name}, {assigned.change.time} ignored: {assigned.note}'
-            )
-        else:
-            used.append(assigned.change)
-    events = simulation_run_events(windows, used)
-    for run_event in events:
-        await queue.add_schedule_event(run_event)
-    _logger.info(f'Simulation run {run_id}: {len(events)} events queued, {len(used)} of them weather changes.')
-
-    # The operation process's event loop, until the queue is empty.
-    await engine.run()
-    return await engine.night_plans(event)
+    # The engine sends its plans as the operation one does: to its process's subscribers.
+    plans: asyncio.Queue = asyncio.Queue()
+    plan_response_subscribers[process_id] = {plans}
+    run = asyncio.create_task(MultiNightManager(engine, queue).run(event, weather_changes))
+    try:
+        while True:
+            next_plan = asyncio.ensure_future(plans.get())
+            await asyncio.wait({next_plan, run}, return_when=asyncio.FIRST_COMPLETED)
+            if next_plan.done():
+                yield next_plan.result()
+                continue
+            next_plan.cancel()
+            # Sent before the run ended, so before its result.
+            while not plans.empty():
+                yield plans.get_nowait()
+            yield run.result()
+            return
+    finally:
+        if not run.done():
+            run.cancel()
+        plan_response_subscribers.pop(process_id, None)
+        last_plan_responses.pop(process_id, None)
+        pending_plan_responses.pop(process_id, None)

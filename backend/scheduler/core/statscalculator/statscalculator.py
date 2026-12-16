@@ -46,15 +46,17 @@ class StatCalculator:
 
         for night_idx in nights:
             for site in sites:
-                for entry_idx in range(len(timeline.stitched_timeline[night_idx][site])):
-                    entry = timeline.stitched_timeline[night_idx][site][entry_idx]
+                # A night or a site not planned yet (a run in progress) has nothing to add.
+                entries = timeline.stitched_timeline.get(night_idx, {}).get(site, [])
+                for entry_idx in range(len(entries)):
+                    entry = entries[entry_idx]
                     # Some plans are shown empty if the telescope is closed.
                     if entry.plan_generated is None:
                         continue
 
                     plan = entry.plan_generated  # Update last plan
 
-                    if entry_idx == len(timeline.stitched_timeline[night_idx][site]) - 1:
+                    if entry_idx == len(entries) - 1:
                         for v in plan.visits:
                             # The visit keeps its own Observation: in RT the collector is rebuilt on every
                             # event, so observations from earlier plans might not be in it anymore.

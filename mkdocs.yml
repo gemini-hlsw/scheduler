@@ -37,6 +37,7 @@ nav:
   - Configuration: configuration.md
   - First Steps: first-steps.md
   - Architecture: architecture.md
+  - Event Processing: event-processing.md
   - Core Components:
       - Events: core-components/events.md
   - External Services:

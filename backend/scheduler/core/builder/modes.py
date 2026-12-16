@@ -89,13 +89,12 @@ class RealtimeProfile:
     rebuild_on_every_plan: bool = True
     # A night's later plans wait for an operator to accept them (True) or take effect at once (False).
     propose_replans: bool = True
-    # Plans are published (True): the Night Monitor follows them, every UI gets them, the plan
-    # archive keeps each one, a failed plan is reported to the UIs and the night's timeline is
-    # cleared when it ends. False: they stay in the engine's timeline, which outlives the night,
-    # for the caller to read once the run ends (EngineRT.night_plans), and a failure ends the run.
-    publish_plans: bool = True
-    # The process stops once its queue is empty (True) instead of waiting for more events.
-    stop_when_idle: bool = False
+    # The timeline outlives the end of its night (True), so every plan sent carries the nights
+    # before it too. False: it is cleared, so it is not served as the next night's plan.
+    keep_timeline_after_night: bool = False
+    # Every plan is kept in the plan archive (True), or only what the caller records at the end
+    # (EngineRT.night_plans).
+    archive_every_plan: bool = True
 
 
 _OPERATION_PROFILE = RealtimeProfile(
@@ -104,17 +103,18 @@ _OPERATION_PROFILE = RealtimeProfile(
     continue_after_night_end=True,
 )
 
-# A one-off simulation run (engine/simulation_run.py): the same engine and event loop, fed from
-# a queue filled with all its events at once, ordered by time. Every event inside a night plans,
-# the pipeline is built once for all its nights, and the plans only go back to the caller.
+# A one-off simulation run (engine/simulation_run.py): the operation engine for one night at a
+# time, which the MultiNightManager starts again for every night of the run. Every event inside
+# the night plans, the pipeline is built once for all the nights, each plan takes effect and is
+# sent to the client at once, and the run is archived once, at its end.
 SIMULATION_RUN_PROFILE = RealtimeProfile(
     real_time_events=False,
     plan_only_on_request=False,
-    continue_after_night_end=True,
+    continue_after_night_end=False,
     rebuild_on_every_plan=False,
     propose_replans=False,
-    publish_plans=False,
-    stop_when_idle=True,
+    keep_timeline_after_night=True,
+    archive_every_plan=False,
 )
 
 _REALTIME_PROFILES = {

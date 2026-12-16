@@ -1,8 +1,8 @@
 # Copyright (c) 2016-2026 Association of Universities for Research in Astronomy, Inc. (AURA)
 # For license information see LICENSE or https://opensource.org/licenses/BSD-3-Clause
 """
-The events a simulation run feeds its engine: the ones the operation process gets from its
-night tracker and weather service, made ahead of time for every night of the run.
+The events a simulation run feeds its engine for a night: the ones the operation process gets
+from its night tracker and weather service, made ahead of time.
 """
 
 from typing import Dict, List, Sequence
@@ -19,7 +19,7 @@ from scheduler.core.events.queue.events import (
 
 from .simulated_weather import NightWindow, WeatherChange
 
-__all__ = ['simulation_run_events', 'weather_change_event']
+__all__ = ['simulation_night_events', 'weather_change_event']
 
 
 def weather_change_event(change: WeatherChange) -> WeatherChangeEvent:
@@ -49,9 +49,10 @@ def _order(event: Event) -> int:
     return 0
 
 
-def simulation_run_events(windows: Sequence[NightWindow], weather_changes: Sequence[WeatherChange]) -> List[Event]:
+def simulation_night_events(windows: Sequence[NightWindow], weather_changes: Sequence[WeatherChange]) -> List[Event]:
     """
-    The events of a simulation run, in the order its queue hands them out:
+    The events of a night of a simulation run (or of several), in the order its queue hands
+    them out:
 
     - for every site's night, an evening twilight at its start (the site is planned) and a
       morning twilight at its end (what is left of the site's plan is charged);
@@ -60,9 +61,9 @@ def simulation_run_events(windows: Sequence[NightWindow], weather_changes: Seque
       then on, and one before a night sets the conditions the night starts with.
 
     Args:
-        windows (Sequence[NightWindow]): every site's nights in the run, as the engine has them.
-        weather_changes (Sequence[WeatherChange]): the changes the run uses (those that
-            assign_weather_changes did not ignore).
+        windows (Sequence[NightWindow]): every site's night, as the engine has it.
+        weather_changes (Sequence[WeatherChange]): the changes of the night (those that
+            assign_weather_changes gave it).
 
     Returns:
         List[Event]: the events, by time.

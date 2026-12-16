@@ -11,7 +11,7 @@ from lucupy.minimodel import Site
 from scheduler.core.events.queue.events import OnDemandScheduleEvent
 from scheduler.core.events.queue.scheduler_queue_client import SchedulerQueue
 from scheduler.engine.simulated_weather import NightWindow, WeatherChange
-from scheduler.engine.simulation_events import simulation_run_events
+from scheduler.engine.simulation_events import simulation_night_events
 
 _T = datetime(2026, 12, 2, 0, 0, tzinfo=UTC)
 
@@ -26,7 +26,7 @@ def test_every_night_of_every_site_starts_and_ends_then_the_night_ends():
         NightWindow(0, Site.GS, _T - timedelta(hours=1), _T + timedelta(hours=9)),
     ]
 
-    events = simulation_run_events(windows, ())
+    events = simulation_night_events(windows, ())
 
     assert _kinds(events) == [
         ("EveningTwilightEvent", Site.GS, timedelta(hours=-1)),
@@ -43,7 +43,7 @@ def test_a_weather_change_at_the_start_of_a_night_comes_before_it():
     variant = MagicMock()
     change = WeatherChange(site=Site.GN, time=_T, variant=variant)
 
-    events = simulation_run_events([window], [change])
+    events = simulation_night_events([window], [change])
 
     assert [type(e).__name__ for e in events] == [
         "WeatherChangeEvent",

@@ -124,7 +124,10 @@ export function SimulationRunControls() {
       setSimRunSummary({} as RunSummary);
     }
 
-    // The run sends exactly one result: its plans or a NightPlansError.
+    clearPlans();
+    // The run sends a plan as soon as each one is computed, night after night, each with the
+    // nights before it, then every night's plans, and ends. A NightPlansError is a plan that
+    // failed: the run goes on, as in operation, unless it is the last message.
     const run = client
       .subscribe({
         query: runScheduleSubscription,
@@ -154,23 +157,20 @@ export function SimulationRunControls() {
             setSimRunSummary(result.plansSummary);
           } else if (result?.__typename === "NightPlansError") {
             showRunError(result.error);
-            clearPlans();
           } else {
             showRunError(
               errors?.[0]?.message ??
                 "Unknown type, probably due to a mismatch between server and UI versions",
             );
-            clearPlans();
+            finish();
           }
-          finish();
         },
         error: (error) => {
           showRunError(error.message);
-          clearPlans();
           finish();
         },
-        // Closed without a result: the server went away mid-run.
-        complete: () => setSimRunLoading(false),
+        // Every night is simulated, or the run failed.
+        complete: finish,
       });
     currentRun = run;
   }
