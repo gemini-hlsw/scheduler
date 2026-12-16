@@ -90,7 +90,7 @@ def _stub_plan_pipeline(engine: EngineRT, run_rt):
 async def test_run_rt_does_not_run_on_the_loop_thread():
     ran_on = {}
 
-    def run_rt(_start_timeslot, _ongoing, night_idx=0):
+    def run_rt(_start_timeslot, _ongoing, night_idx=0, group_kept=frozenset()):
         ran_on["thread"] = threading.get_ident()
         return MagicMock()
 
@@ -121,7 +121,7 @@ async def test_the_loop_keeps_running_while_a_plan_computes():
             ticks += 1
 
     stats, timelines, summary, plans = _stub_plan_pipeline(
-        engine, lambda _s, _o, night_idx=0: (time.sleep(0.3), MagicMock())[1]
+        engine, lambda _s, _o, **_k: (time.sleep(0.3), MagicMock())[1]
     )
     task = asyncio.create_task(ticker())
     try:
@@ -138,7 +138,7 @@ async def test_executing_observations_reach_the_optimizer_as_done():
     # The queue stamps what each site is executing; the plan must not schedule it again.
     received = {}
 
-    def run_rt(_start_timeslot, ongoing, night_idx=0):
+    def run_rt(_start_timeslot, ongoing, night_idx=0, group_kept=frozenset()):
         received["ongoing"] = ongoing
         return MagicMock()
 

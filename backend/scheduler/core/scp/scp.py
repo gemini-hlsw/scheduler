@@ -3,7 +3,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import final, Dict, Mapping, Optional
+from typing import final, Dict, FrozenSet, Mapping, Optional
 
 import numpy.typing as npt
 import numpy as np
@@ -65,11 +65,14 @@ class SCP:
         sites_timeslots=Dict[Site, Dict[NightIndex, TimeslotIndex]],
         ongoing: Optional[Mapping[ObservationID, datetime]] = None,
         night_idx: NightIndex = NightIndex(0),
+        group_kept: FrozenSet[ObservationID] = frozenset(),
     ) -> Plans:
         """
         Args:
             ongoing (Optional[Mapping[ObservationID, datetime]]): observations being executed, with their
                 expected end. The plan treats them as done.
+            group_kept (FrozenSet[ObservationID]): those of ``ongoing`` whose consecutive AND group the
+                plan in effect keeps after them; the whole group is treated as done.
             night_idx (NightIndex): the night to plan, from the Collector's nights. The operation
                 process always plans night 0; a multi-night simulation run plans each in turn.
         """
@@ -84,5 +87,5 @@ class SCP:
         # _logger.debug(f'Running optimizer for {site.site_name} for night {night_idx} '
         #               f'starting at time slot {current_timeslot}.')
         with timed('scp.optimize'):
-            plans = self.optimizer.schedule(selection, ongoing)[0]
+            plans = self.optimizer.schedule(selection, ongoing, group_kept)[0]
         return plans

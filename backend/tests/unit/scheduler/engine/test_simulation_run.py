@@ -222,7 +222,7 @@ def _run_engine():
         engine.scp.collector.get_night_length.side_effect = lambda site, night: windows[(site, night)]
         engine.scp.selector.update_site_variant.side_effect = lambda site, v: engine.calls.append(("weather", site, v))
 
-        def run_rt(start_timeslot, ongoing, night_idx):
+        def run_rt(start_timeslot, ongoing, night_idx, group_kept=frozenset()):
             plans = MagicMock(night_idx=night_idx)
             plans.plans = {site: MagicMock(visits=[]) for site in ALL_SITES}
             engine.calls.append(("plan", night_idx, plans))

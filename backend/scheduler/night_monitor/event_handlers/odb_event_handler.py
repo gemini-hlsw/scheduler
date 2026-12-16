@@ -5,12 +5,14 @@ import time
 from dataclasses import replace
 from datetime import timedelta
 from functools import partial
+from itertools import takewhile
 from typing import ClassVar, Dict, Tuple, Callable, Awaitable, Optional
 
 from scheduler.core.events.queue import (
     Event,
     NightlyTimelineStore,
     ObservationActivationEvent,
+    OngoingObservation,
     OnDemandScheduleEvent,
     TimelineListener,
 )
@@ -140,12 +142,52 @@ class ODBEventHandler(EventHandler, TimelineListener):
             ongoing = self.execution_tracker.ongoing(sites, exclude=unexecutable)
             if ongoing:
                 # Set, if any, ongoing observations
+                ongoing = {site: await self._with_rest_of_group(site, o) for site, o in ongoing.items()}
                 event = replace(event, ongoing_observations=ongoing)
 
         await self.scheduler_queue.add_schedule_event(event)
 
         for site in sites:
             self._arm_idle_timer(site)
+
+    async def _with_rest_of_group(self, site: Site, ongoing: OngoingObservation) -> OngoingObservation:
+        """
+        Keep the rest of the ongoing observation's consecutive AND group in the plan.
+
+        Its observations run back to back, so nothing new can start until the last one is done:
+        executing B of group ABC, C stays where the plan in effect put it and the new plan starts
+        after C. Only visits of consecutive AND groups carry a group_id.
+        """
+        if self.nightly_timeline_store is None:
+            return ongoing
+        plan = await self.nightly_timeline_store.last_plan(site)
+        if plan is None:
+            return ongoing
+
+        visits = sorted(plan.visits, key=lambda v: v.start_time)
+        executing = [i for i, v in enumerate(visits) if v.observation.id == ongoing.obs_id]
+        if not executing:
+            return ongoing
+        # A partial observation can be in the plan more than once: the visit being run is the one
+        # planned closest to when it started.
+        idx = min(executing, key=lambda i: abs(visits[i].start_time - ongoing.start))
+        group_id = getattr(visits[idx], 'group_id', None)
+        if group_id is None:
+            return ongoing
+        rest = list(takewhile(lambda v: getattr(v, 'group_id', None) == group_id, visits[idx + 1 :]))
+        if not rest:
+            return ongoing
+
+        # The planned end keeps the stitch from cutting into the rest; the ongoing one running late
+        # pushes the rest back by as much.
+        planned_end = rest[-1].start_time + rest[-1].time_slots * plan.time_slot_length
+        pushed_end = ongoing.expected_end + sum(v.time_slots for v in rest) * plan.time_slot_length
+        group_end = max(planned_end, pushed_end)
+        _logger.info(
+            f'{ongoing.obs_id.id} at {site.name} is part of group {getattr(visits[idx], "group_name", None) or group_id}; '
+            f'keeping {", ".join(v.observation.id.id for v in rest)} until about {group_end}.'
+        )
+        return replace(ongoing, group_end=group_end)
 
     def _arm_idle_timer(self, site: Site) -> None:
         """

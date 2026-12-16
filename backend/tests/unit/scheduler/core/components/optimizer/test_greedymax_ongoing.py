@@ -40,7 +40,9 @@ def _observation(cumulative=(ZeroTime, timedelta(minutes=10), timedelta(minutes=
 
 
 def _optimizer(observation):
-    group_data = SimpleNamespace(group=SimpleNamespace(observations=lambda: [observation], number_observed=0))
+    group_data = SimpleNamespace(
+        group=SimpleNamespace(observations=lambda: [observation], number_observed=0, is_scheduling_group=lambda: False)
+    )
     optimizer = GreedyMaxOptimizer()
     optimizer.selection = SimpleNamespace(night_indices=np.array([0]))
     optimizer.group_data_list = [group_data]

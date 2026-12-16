@@ -35,7 +35,7 @@ from scheduler.core.events.queue.nightchanges import NightlyTimeline
 from scheduler.night_monitor.event_sources import WeatherEventSource
 from .simulated_weather import NightWindow
 from scheduler.services.visibility_aggregator import coordination
-from lucupy.minimodel import NightIndex, VariantSnapshot, ImageQuality, CloudCover, Site, WaterVapor
+from lucupy.minimodel import NightIndex, ObservationID, VariantSnapshot, ImageQuality, CloudCover, Site, WaterVapor
 from lucupy.timeutils import time2slots
 from astropy.coordinates import Angle
 from astropy import units as u
@@ -437,11 +437,12 @@ class EngineRT:
 
                 ongoing = event.ongoing_observations.get(site)
                 if ongoing is not None:
-                    end_timeslot = time2slots(time_slot_length, ongoing.expected_end - night_start)
+                    end_timeslot = time2slots(time_slot_length, ongoing.busy_until - night_start)
                     if end_timeslot > event_timeslot:
                         _logger.info(
-                            f"{site.name} is executing {ongoing.obs_id.id} until about {ongoing.expected_end}; "
-                            f"the plan starts once it finishes."
+                            f"{site.name} is executing {ongoing.obs_id.id} until about {ongoing.expected_end}"
+                            + (f", its group until about {ongoing.group_end}" if ongoing.group_end else "")
+                            + "; the plan starts once it finishes."
                         )
                         event_timeslot = end_timeslot
 
@@ -534,7 +535,14 @@ class EngineRT:
             if plans is not None:
                 await asyncio.to_thread(self._charge, plans, site)
 
-    def _plan(self, start_timeslot, ongoing, night_idx: NightIndex, sites: FrozenSet[Site]):
+    def _plan(
+        self,
+        start_timeslot,
+        ongoing,
+        night_idx: NightIndex,
+        sites: FrozenSet[Site],
+        group_kept: FrozenSet[ObservationID] = frozenset(),
+    ):
         """
         Plan a night from ``start_timeslot``. Blocking: run it in a thread.
 
@@ -548,7 +556,7 @@ class EngineRT:
                     # From an earlier night still in effect (no night end reached it): all of it.
                     end = start_timeslot[site][night_idx] if previous.night_idx == night_idx else None
                     self._charge(previous, site, end)
-        plans = self.scp.run_rt(start_timeslot, ongoing, night_idx=night_idx)
+        plans = self.scp.run_rt(start_timeslot, ongoing, night_idx=night_idx, group_kept=group_kept)
         self._drop_pseudo_time_accounting(plans)
         if not self.profile.rebuild_on_every_plan:
             for site in sites:
@@ -576,8 +584,11 @@ class EngineRT:
         start_timeslot = await self._compute_event_start_timeslot(event, night_idx)
 
         # Done as of their expected end, so the plan that starts then does not schedule them again.
-        ongoing = {o.obs_id: o.expected_end for o in event.ongoing_observations.values()}
-        plans = await asyncio.to_thread(self._plan, start_timeslot, ongoing, night_idx, sites)
+        ongoing = {o.obs_id: o.busy_until for o in event.ongoing_observations.values()}
+        # Only where the Night Monitor kept the rest of the group is all of it done: anywhere else
+        # GreedyMax must still be able to plan what is left of it.
+        group_kept = frozenset(o.obs_id for o in event.ongoing_observations.values() if o.group_end is not None)
+        plans = await asyncio.to_thread(self._plan, start_timeslot, ongoing, night_idx, sites, group_kept)
 
         # The start timeslot section above already released the lock, so the Night Monitor
         # readers are only blocked while the timeline is actually being updated.

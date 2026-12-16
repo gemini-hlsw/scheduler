@@ -5,7 +5,7 @@ import uuid
 from abc import ABC
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import final, FrozenSet, Mapping
+from typing import final, FrozenSet, Mapping, Optional
 
 from lucupy.minimodel import Resource, Site, TimeslotIndex, VariantSnapshot, ObservationID
 from lucupy.timeutils import time2slots
@@ -79,11 +79,20 @@ class OngoingObservation:
         obs_id (ObservationID): Observation reference label.
         start (datetime): Time of the START_SLEW or sequence START that began it.
         expected_end (datetime): ``start`` plus the ODB's time estimate for the observation.
+        group_end (Optional[datetime]): when the rest of its consecutive AND group is expected to end,
+            if the plan in effect has more of that group after it. Those observations run back to back,
+            so nothing else can be planned before then.
     """
 
     obs_id: ObservationID
     start: datetime
     expected_end: datetime
+    group_end: Optional[datetime] = None
+
+    @property
+    def busy_until(self) -> datetime:
+        """When the site is free for a new plan: the end of the observation or of its group."""
+        return max(self.expected_end, self.group_end) if self.group_end is not None else self.expected_end
 
 
 @dataclass(frozen=True)
