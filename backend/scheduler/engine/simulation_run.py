@@ -1,7 +1,7 @@
 # Copyright (c) 2016-2024 Association of Universities for Research in Astronomy, Inc. (AURA)
 # For license information see LICENSE or https://opensource.org/licenses/BSD-3-Clause
 """
-One-off simulation runs: the operation pipeline (EngineRT) planning one or more nights for one
+One-off simulation runs: the real-time engine core (MultiNightEngine) planning one or more nights for one
 request, apart from the server's scheduler process and from every other request.
 """
 
@@ -10,19 +10,19 @@ from typing import AsyncIterator, Optional, Sequence
 
 from lucupy.minimodel import ALL_SITES
 
-from scheduler.core.builder.modes import SIMULATION_RUN_PROFILE, SchedulerModes
+from scheduler.core.builder.modes import SchedulerModes
 from scheduler.core.events.queue import NightlyTimelineStore
-from scheduler.core.events.queue.scheduler_queue_client import SchedulerQueue
+from scheduler.core.events.queue.scheduler_queue_client import MultiNightSchedulerQueue
 from scheduler.core.events.queue.events import OnDemandScheduleEvent
 from scheduler.night_monitor.event_sources import WeatherEventSource
 from scheduler.graphql_mid.types import NightPlansResponse
 from scheduler.services import logger_factory
 from scheduler.shared_queue import last_plan_responses, pending_plan_responses, plan_response_subscribers
 
-from .engineRT import EngineRT
+from .multi_night_engine import MultiNightEngine
 from .params import BuildParameters, SchedulerParameters
 from .multi_night_manager import MultiNightManager
-from .simulated_weather import WeatherChange
+from scheduler.services.environment import WeatherChange
 
 __all__ = ['run_simulation_plan']
 
@@ -37,10 +37,10 @@ async def run_simulation_plan(
     weather_changes: Sequence[WeatherChange] = (),
 ) -> AsyncIterator[NightPlansResponse]:
     """
-    Simulate ``params.num_nights_to_schedule`` nights for both sites with the operation engine,
+    Simulate ``params.num_nights_to_schedule`` nights for both sites with the operation engine core,
     for this request alone, sending each plan as soon as it is computed.
 
-    A private EngineRT (SIMULATION_RUN_PROFILE) plans one night as the operation process does:
+    A private MultiNightEngine plans one night as the operation process does:
     it takes the night's events off its queue one at a time (each site's evening and morning
     twilight, the weather changes, the end of the night), computes a plan for every event inside
     the night and sends it to its subscribers at once, like operation's plans to the UIs. A
@@ -58,7 +58,7 @@ async def run_simulation_plan(
         run_id: names the run in the logs, the plan interlock and the plan archive.
         requested_by: who asked, for the event description (" by <name>", or empty).
         weather_source: where the current weather is read. Defaults to the WEATHER_URL service.
-        weather_changes: the run's weather (see simulated_weather.assign_weather_changes). One
+        weather_changes: the run's weather (see services.environment.assign_weather_changes). One
             before a night sets the conditions the night starts with, one during a night plans its
             site again from then on, and one outside the run's nights is ignored.
 
@@ -78,16 +78,15 @@ async def run_simulation_plan(
         visibility_end=params.end,
         program_list=params.programs_list,
     )
-    queue = SchedulerQueue(time_ordered=True)
+    queue = MultiNightSchedulerQueue()
     process_id = f'simulation-run-{run_id}'
-    engine = EngineRT(
+    engine = MultiNightEngine(
         params,
         scheduler_queue=queue,
         process_id=process_id,
         weather_source=weather_source if weather_source is not None else WeatherEventSource(None),
         nightly_timeline_store=NightlyTimelineStore(),
         build_params=build_params,
-        profile=SIMULATION_RUN_PROFILE,
     )
     nights = params.num_nights_to_schedule
     event = OnDemandScheduleEvent(

@@ -3,10 +3,9 @@
 """
 Weather fed to a simulation run, instead of the current weather standing in for every night.
 
-The changes come from weather CSV files in the format validation's and the SIM environment
-service's (``Local_Night, Local_Time, raw_iq, raw_cc[, raw_wv], WindDir, WindSpeed``). Each one is
-assigned to a night of the run, the same way when the UI previews them and when the engine
-plans:
+The changes come from weather data CSV files (FileBasedEnvService.read_weather_csv), or from the
+SIM environment service's own data (SimEnvService.weather_changes). Each one is assigned to a
+night of the run, the same way when the UI previews them and when the engine plans:
 
 - at or before a night's start (and after the previous night's end): the conditions the
   night starts with. If several fall there, the latest wins.
@@ -14,64 +13,25 @@ plans:
 - anywhere else: ignored.
 """
 
-import io
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta, UTC
+from datetime import datetime, timedelta, UTC
 from enum import Enum
-from pathlib import Path
-from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-import astropy.units as u
-import pandas as pd
-from astropy.coordinates import Angle
 from astropy.time import Time
 from lucupy import sky
-from lucupy.minimodel import CloudCover, ImageQuality, NightIndex, Site, VariantSnapshot, WaterVapor
+from lucupy.minimodel import NightIndex, Site
 
-from definitions import ROOT_DIR
+from .env_service import WeatherChange
 
 __all__ = [
-    'WeatherChange',
     'WeatherChangeKind',
     'AssignedWeatherChange',
-    'NightWeather',
     'NightWindow',
-    'read_weather_csv',
-    'bundled_weather_csv',
     'align_to_first_night',
     'run_night_windows',
     'assign_weather_changes',
-    'weather_by_night',
 ]
-
-_DATA_DIR = Path(ROOT_DIR) / 'scheduler' / 'services' / 'environment' / 'data' / 'simulation'
-
-_NIGHT_COL = 'Local_Night'
-_TIME_COL = 'Local_Time'
-_IQ_COL = 'raw_iq'
-_CC_COL = 'raw_cc'
-_WV_COL = 'raw_wv'
-_WIND_DIR_COL = 'WindDir'
-_WIND_SPEED_COL = 'WindSpeed'
-
-
-@dataclass(frozen=True)
-class WeatherChange:
-    """
-    The weather at a site from a given time on.
-
-    Attributes:
-        site (Site): Where.
-        time (datetime): When, timezone aware.
-        variant (VariantSnapshot): The conditions from then on.
-        local_night (Optional[date]): The night the file says it belongs to, if read from one.
-            Only used to align a file to the run's nights.
-    """
-
-    site: Site
-    time: datetime
-    variant: VariantSnapshot
-    local_night: Optional[date] = None
 
 
 class WeatherChangeKind(Enum):
@@ -101,56 +61,6 @@ class NightWindow:
     site: Site
     start: datetime
     end: datetime
-
-
-@dataclass(frozen=True)
-class NightWeather:
-    """The weather of one night at one site."""
-
-    # None: the night starts with the current weather.
-    initial: Optional[VariantSnapshot]
-    # In time order: each one is a new plan for the site.
-    changes: Tuple[WeatherChange, ...]
-
-
-def read_weather_csv(text: str, site: Site) -> List[WeatherChange]:
-    """
-    Read a site's weather changes from a weather CSV, as the SIM environment service does.
-
-    Raises:
-        ValueError: the CSV is not in the expected format.
-    """
-    try:
-        df = pd.read_csv(io.StringIO(text), skipinitialspace=True)
-        missing = {_TIME_COL, _IQ_COL, _CC_COL, _WIND_DIR_COL, _WIND_SPEED_COL} - set(df.columns)
-        if missing:
-            raise ValueError(f'missing columns {", ".join(sorted(missing))}')
-        changes = []
-        for _, row in df.iterrows():
-            time = pd.to_datetime(row[_TIME_COL]).to_pydatetime()
-            if time.tzinfo is None:
-                raise ValueError(f'{row[_TIME_COL]} has no UTC offset')
-            raw_wv = row.get(_WV_COL)
-            variant = VariantSnapshot(
-                iq=ImageQuality(float(row[_IQ_COL])),
-                cc=CloudCover(float(row[_CC_COL])),
-                # Not every file has water vapor: assume the worst (WV ANY), as the SIM service does.
-                wv=WaterVapor(1.0 if raw_wv is None or pd.isna(raw_wv) else float(raw_wv)),
-                wind_dir=Angle(float(row[_WIND_DIR_COL]), unit=u.deg),
-                wind_spd=float(row[_WIND_SPEED_COL]) * (u.m / u.s),
-            )
-            local_night = pd.to_datetime(row[_NIGHT_COL]).date() if _NIGHT_COL in df.columns else None
-            changes.append(WeatherChange(site=site, time=time, variant=variant, local_night=local_night))
-        return changes
-    except ValueError as e:
-        raise ValueError(f'{site.name} weather CSV: {e}') from e
-    except Exception as e:
-        raise ValueError(f'{site.name} weather CSV could not be read: {e}') from e
-
-
-def bundled_weather_csv(site: Site) -> str:
-    """The simulation weather file shipped with the server for a site."""
-    return (_DATA_DIR / f'{site.name.lower()}_weather_data.csv').read_text()
 
 
 def run_night_windows(start: datetime, night_indices: Iterable[int], sites: Iterable[Site]) -> List[NightWindow]:
@@ -236,19 +146,3 @@ def assign_weather_changes(
                 break
         assigned.append(result)
     return assigned
-
-
-def weather_by_night(assigned: Iterable[AssignedWeatherChange]) -> Mapping[Tuple[Site, NightIndex], NightWeather]:
-    """The weather of each (site, night) that has any, for the engine."""
-    initial: Dict[Tuple[Site, NightIndex], VariantSnapshot] = {}
-    during: Dict[Tuple[Site, NightIndex], List[WeatherChange]] = {}
-    for a in assigned:
-        key = (a.change.site, a.night_idx)
-        if a.kind is WeatherChangeKind.START_OF_NIGHT:
-            initial[key] = a.change.variant
-        elif a.kind is WeatherChangeKind.NEW_PLAN:
-            during.setdefault(key, []).append(a.change)
-    return {
-        key: NightWeather(initial=initial.get(key), changes=tuple(sorted(during.get(key, []), key=lambda c: c.time)))
-        for key in set(initial) | set(during)
-    }

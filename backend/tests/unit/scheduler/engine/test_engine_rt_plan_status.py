@@ -12,7 +12,7 @@ from lucupy.minimodel import Site
 from scheduler.core.builder.modes import SchedulerModes
 from scheduler.core.events.queue.events import OnDemandScheduleEvent
 from scheduler.core.events.queue.plan_status import PlanState, PlanStatusTracker
-from scheduler.engine.engineRT import EngineRT
+from scheduler.engine.realtime_engine import RealTimeEngine
 
 _MODULE = "scheduler.engine.engineRT"
 
@@ -26,11 +26,11 @@ def _coordination():
         yield coord
 
 
-def _engine() -> EngineRT:
+def _engine() -> RealTimeEngine:
     params = MagicMock()
     params.sites = frozenset({Site.GN})
     params.mode = SchedulerModes.OPERATION
-    return EngineRT(
+    return RealTimeEngine(
         params,
         scheduler_queue=MagicMock(),
         process_id="test",

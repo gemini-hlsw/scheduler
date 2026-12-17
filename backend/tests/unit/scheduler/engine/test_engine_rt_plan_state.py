@@ -14,7 +14,7 @@ from unittest.mock import MagicMock
 from lucupy.minimodel import ObservationID, ObservationStatus, Site
 
 from scheduler.core.plans import Visit
-from scheduler.engine.engineRT import EngineRT
+from scheduler.engine.realtime_engine import RealTimeEngine
 
 
 def _observation(label: str, status: ObservationStatus) -> SimpleNamespace:
@@ -38,8 +38,8 @@ def _visit(observation) -> Visit:
     )
 
 
-def _engine(collector_observations) -> EngineRT:
-    engine = EngineRT(
+def _engine(collector_observations) -> RealTimeEngine:
+    engine = RealTimeEngine(
         MagicMock(),
         scheduler_queue=MagicMock(),
         process_id="test",

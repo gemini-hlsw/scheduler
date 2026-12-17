@@ -31,12 +31,12 @@ from scheduler.core.builder.modes import SchedulerModes
 from scheduler.core.components.ranker import RankerParameters
 from scheduler.engine import Engine, SchedulerParameters
 from scheduler.engine.simulation_run import run_simulation_plan
-from scheduler.engine.simulated_weather import (
+from scheduler.services.environment import (
+    FileBasedEnvService,
+    SimEnvService,
     WeatherChange,
     align_to_first_night,
     assign_weather_changes,
-    bundled_weather_csv,
-    read_weather_csv,
     run_night_windows,
 )
 from scheduler.orchestration import process_manager
@@ -307,10 +307,14 @@ class Query:
         if num_nights < 1:
             raise ValueError('A simulation run plans at least one night.')
         start = datetime.fromisoformat(start_time).replace(tzinfo=ZoneInfo("UTC"))
-        csvs = {Site.GN: gn_csv, Site.GS: gs_csv}
         if use_server_files:
-            csvs = {site: bundled_weather_csv(site) for site in ALL_SITES}
-        changes = [c for site, text in csvs.items() if text for c in read_weather_csv(text, site)]
+            env = await asyncio.to_thread(SimEnvService)
+            changes = [c for site in ALL_SITES for c in env.weather_changes(site)]
+        else:
+            csvs = {Site.GN: gn_csv, Site.GS: gs_csv}
+            changes = [
+                c for site, text in csvs.items() if text for c in FileBasedEnvService.read_weather_csv(text, site)
+            ]
         windows = await asyncio.to_thread(run_night_windows, start, range(num_nights), ALL_SITES)
         if align_to_run:
             changes = align_to_first_night(changes, windows)

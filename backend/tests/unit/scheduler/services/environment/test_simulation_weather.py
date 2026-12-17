@@ -1,23 +1,26 @@
 # Copyright (c) 2016-2026 Association of Universities for Research in Astronomy, Inc. (AURA)
 # For license information see LICENSE or https://opensource.org/licenses/BSD-3-Clause
-"""Weather CSVs are read as the SIM service reads them, and each change is assigned to a night of the run."""
+"""Weather CSVs are read as the SIM environment service reads them, and each change is assigned to a night of the run."""
 
 from datetime import date, datetime, timedelta, timezone, UTC
+from pathlib import Path
 
 import pytest
 from lucupy.minimodel import ALL_SITES, Site
 
-from scheduler.engine.simulated_weather import (
+from definitions import ROOT_DIR
+from scheduler.services.environment import (
+    FileBasedEnvService,
     NightWindow,
+    SimEnvService,
     WeatherChange,
     WeatherChangeKind,
     align_to_first_night,
     assign_weather_changes,
-    bundled_weather_csv,
-    read_weather_csv,
     run_night_windows,
-    weather_by_night,
 )
+
+read_weather_csv = FileBasedEnvService.read_weather_csv
 
 _CSV = """Local_Night,Local_Time,raw_iq,raw_cc,WindDir,WindSpeed
 2024-09-30 12:00:00-10:00, 2024-09-30 23:30:00-10:00, 0.20, 0.50, 180, 5.0
@@ -49,8 +52,16 @@ def test_a_csv_is_read_as_the_sim_service_reads_it():
 
 
 @pytest.mark.parametrize("site", sorted(ALL_SITES, key=lambda s: s.name))
-def test_the_bundled_files_are_readable(site):
-    assert read_weather_csv(bundled_weather_csv(site), site)
+def test_the_sim_service_gives_its_own_data_as_an_uploaded_file_would_read(site):
+    path = Path(ROOT_DIR) / "scheduler" / "services" / "environment" / "data" / "simulation"
+    from_file = read_weather_csv((path / f"{site.name.lower()}_weather_data.csv").read_text(), site)
+
+    from_service = SimEnvService().weather_changes(site)
+
+    assert from_service
+    assert [(c.time, c.local_night, c.variant) for c in from_service] == [
+        (c.time, c.local_night, c.variant) for c in sorted(from_file, key=lambda c: c.time)
+    ]
 
 
 def test_a_bad_csv_says_what_is_wrong():
@@ -75,12 +86,8 @@ def test_each_change_is_assigned_to_a_night():
         (WeatherChangeKind.START_OF_NIGHT, 1),
         (WeatherChangeKind.IGNORED, None),
     ]
-
-    weather = weather_by_night(assigned)
-    assert weather[(Site.GN, 0)].initial is changes[0].variant
-    assert weather[(Site.GN, 0)].changes == (changes[1],)
-    assert weather[(Site.GN, 1)].initial.iq.value == 0.85
-    assert weather[(Site.GN, 1)].changes == ()
+    # The change kept for night 1 is the later one.
+    assert assigned[3].change.variant.iq.value == 0.85
 
 
 def test_several_changes_in_a_night_are_each_a_new_plan():

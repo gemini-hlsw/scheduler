@@ -20,7 +20,7 @@ from lucupy.minimodel import ObservationID, Site
 
 from scheduler.core.builder.modes import SchedulerModes
 from scheduler.core.events.queue.events import OnDemandScheduleEvent, OngoingObservation
-from scheduler.engine.engineRT import EngineRT
+from scheduler.engine.realtime_engine import RealTimeEngine
 
 _MODULE = "scheduler.engine.engineRT"
 _SITES = frozenset({Site.GN})
@@ -54,11 +54,11 @@ def _timeline_store() -> MagicMock:
     return store
 
 
-def _engine() -> EngineRT:
+def _engine() -> RealTimeEngine:
     params = MagicMock()
     params.sites = _SITES
     params.mode = SchedulerModes.OPERATION
-    return EngineRT(
+    return RealTimeEngine(
         params,
         scheduler_queue=MagicMock(),
         process_id="test",
@@ -71,7 +71,7 @@ def _event() -> OnDemandScheduleEvent:
     return OnDemandScheduleEvent(site=Site.GN, time=datetime(2026, 8, 26, 6, 0, tzinfo=UTC), description="test event")
 
 
-def _stub_plan_pipeline(engine: EngineRT, run_rt):
+def _stub_plan_pipeline(engine: RealTimeEngine, run_rt):
     """Patch everything around run_rt so a plan can be computed without an ODB."""
     engine.build = AsyncMock()
     engine.init_variant = AsyncMock()
@@ -161,7 +161,7 @@ async def test_executing_observations_reach_the_optimizer_as_done():
 _NIGHT_START = datetime(2026, 8, 26, 5, 0, tzinfo=UTC)
 
 
-def _engine_with_night() -> EngineRT:
+def _engine_with_night() -> RealTimeEngine:
     """An engine whose GN night starts at 05:00 with 1-minute time slots."""
     engine = _engine()
     engine.scp = MagicMock()

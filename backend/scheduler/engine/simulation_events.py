@@ -17,7 +17,7 @@ from scheduler.core.events.queue.events import (
     WeatherChangeEvent,
 )
 
-from .simulated_weather import NightWindow, WeatherChange
+from scheduler.services.environment import NightWindow, WeatherChange
 
 __all__ = ['simulation_night_events', 'weather_change_event']
 

@@ -12,7 +12,7 @@ from lucupy.minimodel import Site
 
 from scheduler.core.builder.modes import SchedulerModes
 from scheduler.core.events.queue.events import EndOfNightEvent, OnDemandScheduleEvent
-from scheduler.engine.engineRT import EngineRT, PlanProposal, StaleProposalError
+from scheduler.engine.realtime_engine import PlanProposal, RealTimeEngine, StaleProposalError
 from scheduler.services.plan_archive import PlanArchive, PlanStatus
 from scheduler.graphql_mid.server import schema
 from scheduler.graphql_mid.types import (
@@ -56,11 +56,11 @@ def _store(in_effect: bool) -> MagicMock:
     return store
 
 
-def _engine(store: MagicMock) -> EngineRT:
+def _engine(store: MagicMock) -> RealTimeEngine:
     params = MagicMock()
     params.sites = [Site.GN]
     params.mode = SchedulerModes.OPERATION
-    engine = EngineRT(
+    engine = RealTimeEngine(
         params,
         scheduler_queue=MagicMock(),
         process_id=_ID,
@@ -82,7 +82,7 @@ def _event() -> OnDemandScheduleEvent:
     return OnDemandScheduleEvent(site=None, time=datetime.now(UTC), description="Plan", requested_by_user=True)
 
 
-async def _compute(engine: EngineRT):
+async def _compute(engine: RealTimeEngine):
     with (
         patch(f"{_MODULE}.StatCalculator"),
         patch(
@@ -143,7 +143,7 @@ async def test_a_newer_proposal_supersedes_the_one_waiting():
     engine.plan_archive.record_superseded.assert_called_once_with(first.proposal_id)
 
 
-def _proposed(engine: EngineRT, store: MagicMock, proposal_id: str = "p1") -> ProposedNightPlans:
+def _proposed(engine: RealTimeEngine, store: MagicMock, proposal_id: str = "p1") -> ProposedNightPlans:
     response = ProposedNightPlans(
         proposal_id=proposal_id, night_plans=SNightTimelines(night_timeline=[]), plans_summary=_summary("proposed")
     )

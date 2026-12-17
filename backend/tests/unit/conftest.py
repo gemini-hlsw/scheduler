@@ -49,7 +49,7 @@ from scheduler.core.events.queue import (
     OnDemandScheduleEvent,
     WeatherChangeEvent,
 )
-from scheduler.core.events.queue.scheduler_queue_client import SchedulerQueue
+from scheduler.core.events.queue.scheduler_queue_client import RealTimeSchedulerQueue
 from scheduler.services.sight.database.connection import init_db_engine
 
 
@@ -135,7 +135,7 @@ def setup_event_cycle(setup_basic_components):
 @pytest.fixture
 def scheduler_queue():
     """A real (in-memory) SchedulerQueue, as used by the RT engine."""
-    return SchedulerQueue()
+    return RealTimeSchedulerQueue()
 
 
 class RTEventFactory:

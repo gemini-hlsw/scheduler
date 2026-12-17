@@ -16,17 +16,17 @@ from scheduler.core.events.queue.events import (
     WeatherChangeEvent,
 )
 from scheduler.core.builder.modes import SchedulerModes
-from scheduler.engine.engineRT import EngineRT
+from scheduler.engine.realtime_engine import RealTimeEngine
 
 _MODULE = "scheduler.engine.engineRT"
 _TIME = datetime(2026, 8, 26, 6, 0, tzinfo=UTC)
 
 
-def _engine(mode: SchedulerModes = SchedulerModes.OPERATION) -> EngineRT:
+def _engine(mode: SchedulerModes = SchedulerModes.OPERATION) -> RealTimeEngine:
     params = MagicMock()
     params.sites = frozenset({Site.GN})
     params.mode = mode
-    engine = EngineRT(
+    engine = RealTimeEngine(
         params,
         scheduler_queue=MagicMock(),
         process_id="test",
@@ -93,7 +93,7 @@ async def test_simulation_behaves_like_operation_for_now(event):
 async def test_a_profile_that_plans_on_every_event(event):
     engine = _engine()
     profile = replace(engine.profile, plan_only_on_request=False)
-    with patch.object(EngineRT, "profile", PropertyMock(return_value=profile)):
+    with patch.object(RealTimeEngine, "profile", PropertyMock(return_value=profile)):
         assert await engine.handle_event(event) == "plans"
 
 

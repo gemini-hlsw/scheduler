@@ -915,7 +915,7 @@ class GeneratedPlanSummary:
         )
 
 
-from scheduler.engine.simulated_weather import AssignedWeatherChange, WeatherChangeKind  # noqa: E402
+from scheduler.services.environment.simulation_weather import AssignedWeatherChange, WeatherChangeKind  # noqa: E402
 
 SimWeatherChangeKind = strawberry.enum(
     WeatherChangeKind,

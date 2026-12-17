@@ -152,22 +152,19 @@ async def test_reset_clears_the_timeline():
 @pytest.mark.asyncio
 async def test_engine_clears_the_store_at_end_of_night():
     """The night's timeline must not survive as the plan in effect for whatever runs next."""
-    from dataclasses import replace
-    from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
+    from unittest.mock import AsyncMock, MagicMock
 
-    from scheduler.core.builder.modes import SchedulerModes, realtime_profile
     from scheduler.core.events.queue.events import EndOfNightEvent
-    from scheduler.engine.engineRT import EngineRT
+    from scheduler.engine.realtime_engine import RealTimeEngine
 
     store = store_with(stitched_plans=[fake_plan('GN-1')])
     end_of_night = EndOfNightEvent(site=Site.GN, time=None, description='End of Night')
 
-    engine = EngineRT(MagicMock(), MagicMock(), 'test', MagicMock(), store)
-    engine.scheduler_queue.consume_events = AsyncMock(return_value=(end_of_night, None))
+    engine = RealTimeEngine(MagicMock(), MagicMock(), 'test', MagicMock(), store)
+    # The engine waits for the next night after the end of the night: stopped there.
+    engine.scheduler_queue.consume_events = AsyncMock(side_effect=[(end_of_night, None), asyncio.CancelledError()])
 
-    # A process that stops at the end of the night, so run() returns.
-    stops = replace(realtime_profile(SchedulerModes.OPERATION), continue_after_night_end=False)
-    with patch.object(EngineRT, 'profile', PropertyMock(return_value=stops)):
+    with pytest.raises(asyncio.CancelledError):
         await engine.run()
 
     assert await store.last_plan(Site.GN) is None

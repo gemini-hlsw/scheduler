@@ -5,8 +5,7 @@ import csv
 import re
 from copy import copy
 from datetime import date, datetime, time, timedelta
-from io import BytesIO, StringIO
-from typing import Callable, Dict, Final, List, Optional, Set, Tuple, Type, TypeVar, Union
+from typing import Callable, Dict, Final, List, Optional, Set, Tuple, Type, TypeVar
 
 from astropy.time import Time
 from openpyxl.reader.excel import load_workbook
@@ -15,6 +14,7 @@ from lucupy.minimodel import ProgramID, Resource, Site, TimeAccountingCode, Reso
 from lucupy.sky import night_events
 
 from scheduler.services import logger_factory
+from scheduler.services.abstract import DataSource, FileBasedService
 from .event_generators import EngineeringTask, Fault, WeatherClosure, ToOActivation
 from .filters import (
     LgsFilter,
@@ -37,9 +37,12 @@ T = TypeVar('T', EngineeringTask, Fault, WeatherClosure)
 logger = logger_factory.create_logger(__name__)
 
 
-class FileBasedResourceService(ResourceService):
+class FileBasedResourceService(FileBasedService, ResourceService):
     """
-    This is the base for both OCS and File-uploaded services
+    This is the base for both OCS and File-uploaded services.
+
+    Each file is a DataSource (see FileBasedService): the name of a file in ``data/<subdir>``, or
+    an uploaded file.
     """
 
     # Definition of a day to not have to redeclare constantly.
@@ -62,7 +65,7 @@ class FileBasedResourceService(ResourceService):
             * gmos[ns]_fpu_barcode.txt
         These are site-dependent values.
         """
-        with open(self._common / filename) as f:
+        with self._open_text(filename, self._common) as f:
             for row in f:
                 fpu, barcode = row.split()
 
@@ -76,7 +79,7 @@ class FileBasedResourceService(ResourceService):
         self,
         site: Site,
         c: Callable[[List[str], Site], Set[str]],
-        data_source: Union[str, BytesIO],
+        data_source: DataSource,
         desc: Optional[str] = None,
         resource_type: Optional[ResourceType] = ResourceType.NONE,
     ) -> None:
@@ -121,12 +124,7 @@ class FileBasedResourceService(ResourceService):
                 # Advance the previous row date where data was defined.
                 prev_row_date = row_date
 
-        if isinstance(data_source, str):
-            with open(self._subdir / data_source) as f:
-                _process_file(f)
-        else:
-            data_str = data_source.getvalue().decode()
-            f = StringIO(data_str)
+        with self._open_text(data_source) as f:
             _process_file(f)
 
     @staticmethod
@@ -469,7 +467,7 @@ class FileBasedResourceService(ResourceService):
         return {i.strip() for i in r}
 
     def _load_time_loss(
-        self, site: Site, name: str, site_dict: Dict[Site, Dict[date, Set[T]]], constructor: Type[T]
+        self, site: Site, name: DataSource, site_dict: Dict[Site, Dict[date, Set[T]]], constructor: Type[T]
     ) -> None:
         """
         Load the data from the specified file.
@@ -478,10 +476,10 @@ class FileBasedResourceService(ResourceService):
         * weather closures
         * faults
         """
-        path = self._subdir / name
+        path = self._describe_source(name, self._subdir)
 
         try:
-            with open(path, 'r') as input_file:
+            with self._open_text(name) as input_file:
                 pattern = r'(\d{4}-\d{2}-\d{2})\s+((?:\d{1,2}:\d{2})|twi)\s+((?:\d{1,2}:\d{2})|twi)(?:\s+\[(.*?)\])?'
                 entries = site_dict[site]
 
@@ -541,7 +539,7 @@ class FileBasedResourceService(ResourceService):
                     if end_datetime.time() < FileBasedResourceService._noon:
                         end_datetime += FileBasedResourceService._day
                     if end_datetime < start_datetime:
-                        raise RuntimeError(f'Problem parsing date information for {path.name}: L{line_num}, {line} ')
+                        raise RuntimeError(f'Problem parsing date information for {path}: L{line_num}, {line} ')
 
                     if constructor == Fault or constructor == WeatherClosure:
                         # If this is a fault, check if durations is greater than 20 min.
@@ -558,14 +556,14 @@ class FileBasedResourceService(ResourceService):
         except FileNotFoundError:
             logger.error(f'Time loss file not available: {path}')
 
-    def _load_faults(self, site: Site, name: str) -> None:
+    def _load_faults(self, site: Site, name: DataSource) -> None:
         """
         Load the faults from the specified file.
         """
-        path = self._subdir / name
+        path = self._describe_source(name, self._subdir)
 
         try:
-            with open(path, 'r') as input_file:
+            with self._open_text(name) as input_file:
                 pattern = r'FR-(\d+)\s+(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})\s+([\d.]+)\s+\[([^\]]+)\]'
                 faults = self._faults[site]
 
@@ -626,13 +624,13 @@ class FileBasedResourceService(ResourceService):
         eve_twi, morn_twi = night_events(anchor, site.location, site.timezone)[3:5]
         return eve_twi.to_datetime(site.timezone), morn_twi.to_datetime(site.timezone)
 
-    def _load_toos(self, site: Site, name: str) -> None:
+    def _load_toos(self, site: Site, name: DataSource) -> None:
         """
         Load the ToOs activations from the specified .txt file.
         """
-        path = self._subdir / name
+        path = self._describe_source(name, self._subdir)
         try:
-            with open(path, 'r') as input_file:
+            with self._open_text(name) as input_file:
                 too_activations = self._too_activations[site]
                 for line in input_file:
                     # ignore blank lines and lines that are commented out
@@ -672,13 +670,13 @@ class FileBasedResourceService(ResourceService):
         self,
         site: Site,
         fpu_to_barcodes_file: str,
-        fpus_data: Union[str, BytesIO],
-        gratings_data: Union[str, BytesIO],
-        faults_data: Union[str, BytesIO],
-        eng_tasks_data: Union[str, BytesIO],
-        weather_closure_data: Union[str, BytesIO],
-        filters_data: Union[str, BytesIO],
-        too_data: Union[str, BytesIO],
+        fpus_data: DataSource,
+        gratings_data: DataSource,
+        faults_data: DataSource,
+        eng_tasks_data: DataSource,
+        weather_closure_data: DataSource,
+        filters_data: DataSource,
+        too_data: DataSource,
         spreadsheet_file: str,
     ) -> None:
         """

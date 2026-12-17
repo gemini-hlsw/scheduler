@@ -10,7 +10,7 @@ import pytest
 
 from scheduler.core.events.queue.events import EndOfNightEvent, OnDemandScheduleEvent
 from scheduler.core.builder.modes import SchedulerModes
-from scheduler.engine.engineRT import EngineRT
+from scheduler.engine.realtime_engine import RealTimeEngine
 from scheduler.graphql_mid.server import schema
 from scheduler.graphql_mid.types import NewNightPlans, SNightTimelines, SRunSummary
 from scheduler.shared_queue import last_plan_responses, plan_response_subscribers
@@ -78,7 +78,7 @@ async def test_nothing_is_replayed_without_a_plan():
         await sub.aclose()
 
 
-def _engine(results) -> EngineRT:
+def _engine(results) -> RealTimeEngine:
     """An engine whose queue hands out (event, plan) pairs, then stops the loop."""
     queue = MagicMock()
     queue.consume_events = AsyncMock(side_effect=[*results, asyncio.CancelledError()])
@@ -86,7 +86,7 @@ def _engine(results) -> EngineRT:
     store.reset = AsyncMock()
     params = MagicMock()
     params.mode = SchedulerModes.OPERATION
-    return EngineRT(
+    return RealTimeEngine(
         params,
         scheduler_queue=queue,
         process_id=_ID,

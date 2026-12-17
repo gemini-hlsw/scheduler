@@ -2,6 +2,13 @@
 # For license information see LICENSE or https://opensource.org/licenses/BSD-3-Clause
 
 from scheduler.core.meta import Singleton
+from .file_based_service import DataSource, FileBasedService
+
+__all__ = [
+    'DataSource',
+    'ExternalService',
+    'FileBasedService',
+]
 
 
 class ExternalService(metaclass=Singleton):

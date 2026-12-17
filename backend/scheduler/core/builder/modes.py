@@ -19,7 +19,6 @@ __all__ = [
     'SchedulerModes',
     'RealtimeProfile',
     'REALTIME_MODES',
-    'SIMULATION_RUN_PROFILE',
     'realtime_profile',
     'dispatch_with',
 ]
@@ -67,54 +66,28 @@ is_validation = app_mode == SchedulerModes.VALIDATION
 @dataclass(frozen=True)
 class RealtimeProfile:
     """
-    How a real-time scheduler process (EngineRT and its night monitor) behaves in a mode.
+    How the server's real-time scheduler process (its RealTimeEngine and Night Monitor) behaves
+    in a mode.
 
-    Operation and simulation share the real-time architecture; every way they differ is a
-    field here, read by the process instead of checking the mode. Simulation starts as a copy
-    of operation, so to make them differ, change a field of SIMULATION's profile.
+    Operation and simulation share the real-time architecture; every way the server's process
+    differs between them is a field here, read by the process instead of checking the mode.
+    Simulation starts as a copy of operation, so to make them differ, change a field of
+    SIMULATION's profile. A one-off simulation run is another engine (MultiNightEngine), not
+    a profile.
     """
 
     # Night events reach the engine when their time comes (True), or all at once when the
     # night starts (False), so a whole night replays without waiting for it.
     real_time_events: bool
     # Only an operator's request computes a plan (True); weather, ODB, resource, twilight and
-    # idle events are recorded but leave the plan alone. False: every event computes a plan.
+    # idle events are recorded but leave the plan alone. False: every event inside the night
+    # computes a plan.
     plan_only_on_request: bool
-    # At the end of the night the process waits for the next night (True) or stops (False).
-    continue_after_night_end: bool
-    # How the pipeline learns what has been observed. True: it is built again from the ODB for
-    # every plan, and reads the current weather each time. False: it is built once (call
-    # EngineRT.prepare), and each plan a site gives up is charged with time accounting as if
-    # observed: up to the next plan of the site, or to the end of its night.
-    rebuild_on_every_plan: bool = True
-    # A night's later plans wait for an operator to accept them (True) or take effect at once (False).
-    propose_replans: bool = True
-    # The timeline outlives the end of its night (True), so every plan sent carries the nights
-    # before it too. False: it is cleared, so it is not served as the next night's plan.
-    keep_timeline_after_night: bool = False
-    # Every plan is kept in the plan archive (True), or only what the caller records at the end
-    # (EngineRT.night_plans).
-    archive_every_plan: bool = True
 
 
 _OPERATION_PROFILE = RealtimeProfile(
     real_time_events=True,
     plan_only_on_request=True,
-    continue_after_night_end=True,
-)
-
-# A one-off simulation run (engine/simulation_run.py): the operation engine for one night at a
-# time, which the MultiNightManager starts again for every night of the run. Every event inside
-# the night plans, the pipeline is built once for all the nights, each plan takes effect and is
-# sent to the client at once, and the run is archived once, at its end.
-SIMULATION_RUN_PROFILE = RealtimeProfile(
-    real_time_events=False,
-    plan_only_on_request=False,
-    continue_after_night_end=False,
-    rebuild_on_every_plan=False,
-    propose_replans=False,
-    keep_timeline_after_night=True,
-    archive_every_plan=False,
 )
 
 _REALTIME_PROFILES = {

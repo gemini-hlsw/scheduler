@@ -1,7 +1,7 @@
 # Copyright (c) 2016-2026 Association of Universities for Research in Astronomy, Inc. (AURA)
 # For license information see LICENSE or https://opensource.org/licenses/BSD-3-Clause
 """
-A simulation run is the operation engine (EngineRT) planning one night at a time, as in operation,
+A simulation run is the operation engine core (MultiNightEngine) planning one night at a time, as in operation,
 and a MultiNightManager starting it again for every night of the run.
 """
 
@@ -13,15 +13,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from lucupy.minimodel import ALL_SITES, Site
 
-from scheduler.core.builder.modes import SIMULATION_RUN_PROFILE, SchedulerModes, realtime_profile
+from scheduler.core.builder.modes import SchedulerModes
 from scheduler.core.components.ranker import RankerParameters
 from scheduler.core.events.queue import NightlyTimelineStore
 from scheduler.core.events.queue.events import EveningTwilightEvent, OnDemandScheduleEvent
-from scheduler.core.events.queue.scheduler_queue_client import SchedulerQueue
-from scheduler.engine.engineRT import EngineRT
+from scheduler.core.events.queue.scheduler_queue_client import MultiNightSchedulerQueue
+from scheduler.engine.multi_night_engine import MultiNightEngine
 from scheduler.engine.multi_night_manager import MultiNightManager
 from scheduler.engine.params import BuildParameters, SchedulerParameters
-from scheduler.engine.simulated_weather import NightWindow, WeatherChange
+from scheduler.services.environment import NightWindow, WeatherChange
 from scheduler.engine.simulation_run import run_simulation_plan
 from scheduler.shared_queue import plan_response_subscribers
 
@@ -29,6 +29,7 @@ _START = datetime(2026, 12, 2, 0, 0, tzinfo=UTC)
 _END = datetime(2026, 12, 12, 0, 0, tzinfo=UTC)
 _RUN = "scheduler.engine.simulation_run"
 _ENGINE = "scheduler.engine.engineRT"
+_MULTI_NIGHT = "scheduler.engine.multi_night_engine"
 
 
 def _params(mode: SchedulerModes = SchedulerModes.SIMULATION, sites=ALL_SITES) -> SchedulerParameters:
@@ -69,7 +70,7 @@ def _fake_manager(*sent, final="all nights", fail=None):
 @pytest.mark.asyncio
 async def test_a_run_sends_each_plan_as_it_comes_then_every_night():
     manager_cls = _fake_manager("plan 1", "plan 2")
-    with patch(f"{_RUN}.MultiNightManager", manager_cls), patch(f"{_RUN}.EngineRT") as engine_cls:
+    with patch(f"{_RUN}.MultiNightManager", manager_cls), patch(f"{_RUN}.MultiNightEngine") as engine_cls:
         engine_cls.return_value.process_id = "simulation-run-abc"
         results = await _collect(run_simulation_plan(_params(), "abc", " by Ada", weather_source=MagicMock()))
 
@@ -82,7 +83,6 @@ async def test_a_run_sends_each_plan_as_it_comes_then_every_night():
     # A timeline of its own, so it neither stitches onto nor replaces the process's plan.
     assert isinstance(kwargs["nightly_timeline_store"], NightlyTimelineStore)
     assert kwargs["process_id"] == "simulation-run-abc"
-    assert kwargs["profile"] is SIMULATION_RUN_PROFILE
     # The manager drives the engine through the engine's own queue.
     engine, queue = manager_cls.call_args.args
     assert engine is engine_cls.return_value
@@ -98,7 +98,7 @@ async def test_a_run_sends_each_plan_as_it_comes_then_every_night():
 @pytest.mark.asyncio
 async def test_a_run_that_fails_sends_its_plans_then_fails():
     manager_cls = _fake_manager("plan 1", fail=RuntimeError("no ODB"))
-    with patch(f"{_RUN}.MultiNightManager", manager_cls), patch(f"{_RUN}.EngineRT") as engine_cls:
+    with patch(f"{_RUN}.MultiNightManager", manager_cls), patch(f"{_RUN}.MultiNightEngine") as engine_cls:
         engine_cls.return_value.process_id = "simulation-run-abc"
         got = []
         with pytest.raises(RuntimeError, match="no ODB"):
@@ -124,7 +124,7 @@ async def test_closing_a_run_stops_it():
             raise
 
     manager_cls.return_value.run = AsyncMock(side_effect=run)
-    with patch(f"{_RUN}.MultiNightManager", manager_cls), patch(f"{_RUN}.EngineRT") as engine_cls:
+    with patch(f"{_RUN}.MultiNightManager", manager_cls), patch(f"{_RUN}.MultiNightEngine") as engine_cls:
         engine_cls.return_value.process_id = "simulation-run-abc"
         stream = run_simulation_plan(_params(), "abc", weather_source=MagicMock())
         assert await stream.__anext__() == "plan 1"
@@ -145,22 +145,16 @@ async def test_only_simulation_runs(mode):
 @pytest.mark.parametrize("site", [Site.GN, Site.GS])
 async def test_a_run_plans_both_sites(site):
     """As in operation: every plan covers both sites."""
-    with patch(f"{_RUN}.EngineRT") as engine_cls:
+    with patch(f"{_RUN}.MultiNightEngine") as engine_cls:
         with pytest.raises(ValueError, match="both sites"):
             await _collect(run_simulation_plan(_params(sites=frozenset({site})), "abc", weather_source=MagicMock()))
     engine_cls.assert_not_called()
 
 
-def test_the_manager_needs_an_engine_that_stops_at_the_end_of_the_night():
-    engine = MagicMock(profile=realtime_profile(SchedulerModes.OPERATION))
-    with pytest.raises(ValueError, match="end of the night"):
-        MultiNightManager(engine, SchedulerQueue(time_ordered=True))
-
-
-def _engine(build_params=None, queue=None) -> EngineRT:
+def _engine(build_params=None, queue=None) -> MultiNightEngine:
     params = MagicMock()
     params.mode = SchedulerModes.SIMULATION
-    return EngineRT(
+    return MultiNightEngine(
         params,
         scheduler_queue=queue,
         process_id="test-run",
@@ -168,7 +162,6 @@ def _engine(build_params=None, queue=None) -> EngineRT:
         nightly_timeline_store=NightlyTimelineStore(),
         plan_archive=MagicMock(),
         build_params=build_params,
-        profile=SIMULATION_RUN_PROFILE,
     )
 
 
@@ -198,6 +191,10 @@ def _quiet_engine():
         patch(f"{_ENGINE}.SNightTimelines"),
         patch(f"{_ENGINE}.SRunSummary"),
         patch(f"{_ENGINE}.NewNightPlans", side_effect=lambda **k: MagicMock(name="NewNightPlans")),
+        patch(f"{_MULTI_NIGHT}.StatCalculator"),
+        patch(f"{_MULTI_NIGHT}.SNightTimelines"),
+        patch(f"{_MULTI_NIGHT}.SRunSummary"),
+        patch(f"{_MULTI_NIGHT}.NewNightPlans", side_effect=lambda **k: MagicMock(name="NewNightPlans")),
     ):
         coord.wait_until_aggregator_idle = AsyncMock()
         coord.signal_plan_in_progress = AsyncMock()
@@ -206,8 +203,8 @@ def _quiet_engine():
 
 
 def _run_engine():
-    """An engine of the simulation run profile, over a pipeline of two nights that is not real."""
-    queue = SchedulerQueue(time_ordered=True)
+    """A multi-night engine, over a pipeline of two nights that is not real."""
+    queue = MultiNightSchedulerQueue()
     engine = _engine(queue=queue)
     engine.params.sites = ALL_SITES
     engine.params.night_indices = frozenset({0, 1})
@@ -297,8 +294,7 @@ async def test_every_night_is_simulated_in_turn_and_every_plan_is_sent(_quiet_en
         (Site.GS, plans[2], None),
         (Site.GN, plans[3], None),
     ]
-    # No proposal waits for anyone, and the run is archived once, at its end.
-    assert engine.proposal is None
+    # The run is archived once, at its end.
     engine.plan_archive.record_plan.assert_called_once()
     assert result is engine.plan_archive.record_plan.call_args.args[1]
 

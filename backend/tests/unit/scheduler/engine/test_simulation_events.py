@@ -1,16 +1,13 @@
 # Copyright (c) 2016-2026 Association of Universities for Research in Astronomy, Inc. (AURA)
 # For license information see LICENSE or https://opensource.org/licenses/BSD-3-Clause
-"""The events a simulation run queues, and the time-ordered queue that hands them out."""
+"""The events a simulation run queues."""
 
 from datetime import datetime, timedelta, UTC
 from unittest.mock import MagicMock
 
-import pytest
 from lucupy.minimodel import Site
 
-from scheduler.core.events.queue.events import OnDemandScheduleEvent
-from scheduler.core.events.queue.scheduler_queue_client import SchedulerQueue
-from scheduler.engine.simulated_weather import NightWindow, WeatherChange
+from scheduler.services.environment import NightWindow, WeatherChange
 from scheduler.engine.simulation_events import simulation_night_events
 
 _T = datetime(2026, 12, 2, 0, 0, tzinfo=UTC)
@@ -53,31 +50,3 @@ def test_a_weather_change_at_the_start_of_a_night_comes_before_it():
     ]
     assert events[0].variant_change is variant
     assert events[0].description.startswith("Weather change at GN, ")
-
-
-def _event(hours, name):
-    time = None if hours is None else _T + timedelta(hours=hours)
-    return OnDemandScheduleEvent(site=None, time=time, description=name)
-
-
-@pytest.mark.asyncio
-async def test_a_time_ordered_queue_hands_out_events_by_time_then_as_added():
-    queue = SchedulerQueue(time_ordered=True)
-    for event in (_event(3, "c"), _event(1, "a"), _event(3, "d"), _event(None, "now"), _event(2, "b")):
-        await queue.add_schedule_event(event)
-
-    out = []
-    while not queue.empty():
-        out.append((await queue.get()).description)
-
-    assert out == ["now", "a", "b", "c", "d"]
-
-
-@pytest.mark.asyncio
-async def test_the_operation_queue_hands_out_events_as_they_arrive():
-    queue = SchedulerQueue()
-    for event in (_event(3, "c"), _event(1, "a")):
-        await queue.add_schedule_event(event)
-
-    assert [(await queue.get()).description for _ in range(2)] == ["c", "a"]
-    assert queue.empty()
