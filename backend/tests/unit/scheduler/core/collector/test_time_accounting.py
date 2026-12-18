@@ -12,6 +12,8 @@ skips OBSERVED observations, so marking one prematurely loses its remaining atom
 from datetime import datetime, timedelta
 from typing import List, Optional, Sequence, Tuple
 
+import pytest
+
 import astropy.units as u
 from astropy.time import TimeDelta
 from lucupy.minimodel import (
@@ -360,3 +362,45 @@ def test_second_pass_completes_interrupted_observation():
     assert all(atom.observed for atom in obs.sequence)
     assert obs.status is ObservationStatus.OBSERVED
     assert group.number_observed == 1
+
+
+def _accounting_state(observations, groups, visits):
+    return (
+        [(obs.status, [dict(vars(atom)) for atom in obs.sequence]) for obs in observations],
+        [group.number_observed for group in groups],
+        [visit.completion for visit in visits],
+    )
+
+
+@pytest.mark.parametrize("scheduling_group", [False, True], ids=["observations", "scheduling group"])
+def test_an_undone_charge_leaves_no_trace(scheduling_group):
+    """
+    A plan charged up to a cutoff, then undone, and charged in full: as if charged in full
+    once. Without the undo, a scheduling group across the cutoff keeps not_charged time for
+    an interruption that never happened.
+    """
+
+    def scenario(cutoff_then_undo: bool):
+        obs_a = _observation('GN-2018B-Q-101-1', acq_seconds=120, atom_specs=[(300, False)] * 2)
+        obs_b = _observation('GN-2018B-Q-101-2', acq_seconds=120, atom_specs=[(300, False)] * 2)
+        collector = _collector()
+        groups = _register(collector, [obs_a, obs_b], scheduling_group=scheduling_group)
+        plans = _plans(
+            [
+                _visit(obs_a, 0, 1, start_time_slot=0, time_slots=12),
+                _visit(obs_b, 0, 1, start_time_slot=12, time_slots=12),
+            ]
+        )
+        visits = plans[_SITE].visits
+        before = _accounting_state([obs_a, obs_b], groups, visits)
+        if cutoff_then_undo:
+            undo = collector.accounting_snapshot(plans, _SITE)
+            _account(collector, plans, bound=18)
+            undo()
+            assert _accounting_state([obs_a, obs_b], groups, visits) == before
+            collector.time_accountant.set_current(_SITE, _NIGHT_IDX)
+            assert collector.time_accountant.get_dirty_observations() == {}
+        _account(collector, plans)
+        return _accounting_state([obs_a, obs_b], groups, visits)
+
+    assert scenario(cutoff_then_undo=True) == scenario(cutoff_then_undo=False)

@@ -3,7 +3,7 @@
 
 from dataclasses import field, dataclass
 from datetime import timedelta
-from typing import FrozenSet, Dict, List, Tuple, Optional, ClassVar
+from typing import Any, FrozenSet, Dict, Iterable, List, Tuple, Optional, ClassVar
 
 import numpy as np
 import numpy.typing as npt
@@ -143,6 +143,42 @@ class TimeAccountant:
                 return record
 
         raise KeyError(f"Atom {atom} not found in obs={obs.id}")
+
+    def snapshot_records(
+        self, site: Site, night_index: NightIndex, obs_ids: Iterable[ObservationID]
+    ) -> Dict[ObservationID, Optional[Tuple[ObservationStatus, List[Dict[str, Any]]]]]:
+        """
+        The records of these observations at this site and night, as they are now, for
+        restore_records. None for an observation with no record yet.
+        """
+        data = self._time_accounting_table[site][night_index]
+        snapshot = {}
+        for obs_id in obs_ids:
+            record = data.get(obs_id)
+            snapshot[obs_id] = (
+                None if record is None else (record.status, [dict(vars(r)) for _, r in record.atoms_records])
+            )
+        return snapshot
+
+    def restore_records(
+        self,
+        site: Site,
+        night_index: NightIndex,
+        snapshot: Dict[ObservationID, Optional[Tuple[ObservationStatus, List[Dict[str, Any]]]]],
+    ) -> None:
+        """Put the records of a snapshot_records back as they were, dropping those created since."""
+        data = self._time_accounting_table[site][night_index]
+        for obs_id, saved in snapshot.items():
+            if saved is None:
+                data.pop(obs_id, None)
+                continue
+            status, atom_values = saved
+            record = data[obs_id]
+            record.status = status
+            for (_, atom_record), values in zip(record.atoms_records, atom_values):
+                for name, value in values.items():
+                    # Bypasses __setattr__, so the dirty flag is restored as it was too.
+                    object.__setattr__(atom_record, name, value)
 
     def get_dirty_observations(self) -> Dict[ObservationID, ObservationAccountingRecord]:
         """

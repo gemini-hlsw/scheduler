@@ -220,11 +220,11 @@ flowchart TD
 | `_event_received` | Nothing: the pipeline is rebuilt for the plan | Applies a weather change to the pipeline; at a morning twilight or the end of the night, charges what is left of the plans |
 | `triggers_plan` | Only an operator's request; other events are recorded only | The core's rule: every event inside a night of its site |
 | `_prepare_plan` | Rebuilds the pipeline from the ODB and reads the weather service | Nothing: `prepare()` built it once for every night |
-| `_plan` | The core's: `run_rt` | Charges the plan each site gives up, then `run_rt` |
+| `_plan` | The core's: `run_rt` | Charges the plan each site gives up up to where the new one starts (undoable), then `run_rt` |
 | `_proposes_plan` / `_propose` | Later plans of a night wait for `decidePlan` | Never: each plan takes effect at once |
-| `_plan_took_effect` | Expires a waiting proposal, archives the plan | Nothing: the run is archived once, at its end (`night_plans`) |
+| `_plan_took_effect` | Expires a waiting proposal, archives the plan | Makes the new plan the one each site follows, charged when the site is planned again or its night ends. Nothing is archived: the run is, once, at its end (`night_plans`) |
 | `_night_ended` | Clears the timeline, waits for the next night | Keeps the timeline, returns to the `MultiNightManager` |
-| `_plan_failed` | Expires a waiting proposal | Nothing |
+| `_plan_failed` | Expires a waiting proposal | Undoes the charge of the plan it was to replace: that plan is still in the timeline, so it stays in effect and is charged in full when its night ends |
 
 Only `RealTimeEngine` has `decide_plan`. Only `MultiNightEngine` has `prepare`, `start_night`,
 `night_windows` and `night_plans`, which the `MultiNightManager` calls.

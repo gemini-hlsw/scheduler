@@ -5,7 +5,7 @@ The simulation engine: the real-time core, planning one night of a multi-night r
 """
 
 import asyncio
-from typing import Dict, FrozenSet, List, Optional
+from typing import Callable, Dict, FrozenSet, List, Optional, Tuple
 
 from lucupy.minimodel import NightIndex, ObservationID, Site
 
@@ -40,6 +40,14 @@ class MultiNightEngine(EngineRT):
         # The plans each site follows now, charged as observed when the site is planned again
         # or its night ends.
         self._plans_in_effect: Dict[Site, object] = {}
+        self._clear_pending_plan()
+
+    def _clear_pending_plan(self) -> None:
+        # The plan being computed, with its sites: in effect only once it is in the timeline
+        # (_plan_took_effect).
+        self._pending_plan: Optional[Tuple[FrozenSet[Site], object]] = None
+        # Each undoes the charge of a plan the pending one replaces, should it fail (_plan_failed).
+        self._undo_charges: List[Callable[[], None]] = []
 
     async def prepare(self, event: Event) -> None:
         """
@@ -57,6 +65,7 @@ class MultiNightEngine(EngineRT):
             await self.clear_timelines_if_needed()
             await self.init_variant()
             self._plans_in_effect = {}
+            self._clear_pending_plan()
 
         await self._run_gated(event, build_once)
 
@@ -121,18 +130,36 @@ class MultiNightEngine(EngineRT):
     ):
         """
         Each site's plan in effect is charged first, as observed up to where the new plan takes
-        over, so the new plan only sees what is left.
+        over, so the new plan only sees what is left. The new plan is only in effect once it is
+        in the timeline (_plan_took_effect). Until then the charges can be undone: if the plan
+        fails, the old plan stays in effect, uncharged, and is charged in full when the night
+        ends, as the timeline still shows it (_plan_failed).
         """
+        self._clear_pending_plan()
         for site in sites:
             previous = self._plans_in_effect.get(site)
             if previous is not None:
                 # From an earlier night still in effect (no night end reached it): all of it.
                 end = start_timeslot[site][night_idx] if previous.night_idx == night_idx else None
+                self._undo_charges.append(self.scp.collector.accounting_snapshot(previous, site))
                 self._charge(previous, site, end)
         plans = super()._plan(start_timeslot, ongoing, night_idx, sites, group_kept)
-        for site in sites:
-            self._plans_in_effect[site] = plans
+        self._pending_plan = (sites, plans)
         return plans
+
+    def _plan_took_effect(self, event: Event, response: NewNightPlans) -> None:
+        # Nothing archived: the run is, once, at its end (night_plans).
+        if self._pending_plan is not None:
+            sites, plans = self._pending_plan
+            for site in sites:
+                self._plans_in_effect[site] = plans
+        self._clear_pending_plan()
+
+    def _plan_failed(self) -> None:
+        # Latest first, so each puts back the state the one before it saved.
+        for undo in reversed(self._undo_charges):
+            undo()
+        self._clear_pending_plan()
 
     async def _end_night(self, event: Event) -> None:
         """

@@ -58,12 +58,61 @@ const SITE_TIMEZONE: Record<string, string> = {
 
 export const rowKey = (row: WeatherChangeRow) => `${row.site}|${row.time}`;
 
+/**
+ * A change before a night: the one that starts it, or one a later change
+ * before the same night replaced. Both carry the night; a change outside the
+ * run's nights has none, and can never be used.
+ */
+const isBeforeNight = (row: WeatherChangeRow) =>
+  row.nightIndex != null &&
+  (row.kind === "START_OF_NIGHT" || row.kind === "IGNORED");
+
+/** Whether a row can be used at all: not outside the run's nights. */
+export const canBeUsed = (row: WeatherChangeRow) =>
+  row.kind !== "IGNORED" || isBeforeNight(row);
+
+/**
+ * The rows with what the run does with each, once the rows the user left out
+ * are taken away. The preview classifies the rows as if all were used: of the
+ * changes before a night, the latest starts it and the others are replaced.
+ * Leaving that one out makes the latest one before it start the night
+ * instead, as the server does with the changes it is sent. A row left out
+ * keeps what the preview says.
+ */
+export function effectiveRows(
+  rows: WeatherChangeRow[],
+  excluded: Set<string>,
+): WeatherChangeRow[] {
+  const nightKey = (row: WeatherChangeRow) => `${row.site}|${row.nightIndex}`;
+  const starts = new Map<string, WeatherChangeRow>();
+  for (const row of rows) {
+    if (!isBeforeNight(row) || excluded.has(rowKey(row))) continue;
+    const current = starts.get(nightKey(row));
+    // The server takes them in time order, a later one replacing an earlier one.
+    if (!current || Date.parse(row.time) >= Date.parse(current.time)) {
+      starts.set(nightKey(row), row);
+    }
+  }
+  return rows.map((row) => {
+    if (!isBeforeNight(row) || excluded.has(rowKey(row))) return row;
+    return starts.get(nightKey(row)) === row
+      ? { ...row, kind: "START_OF_NIGHT", note: "The night starts with it." }
+      : {
+          ...row,
+          kind: "IGNORED",
+          note: "Replaced by a later change before the night.",
+        };
+  });
+}
+
 /** The rows the run will use: included by the user and not ignored. */
 export function usedChanges(
   rows: WeatherChangeRow[],
   excluded: Set<string>,
 ): WeatherChangeRow[] {
-  return rows.filter((r) => r.kind !== "IGNORED" && !excluded.has(rowKey(r)));
+  return effectiveRows(rows, excluded).filter(
+    (r) => r.kind !== "IGNORED" && !excluded.has(rowKey(r)),
+  );
 }
 
 /** The weather changes as runSchedule takes them. */
@@ -169,7 +218,10 @@ export function WeatherChangesDialog({
     onCompleted: (result) => onRows(result.simulationWeatherChanges),
     onError: () => onRows([]),
   });
-  const rows = source ? (data?.simulationWeatherChanges ?? []) : [];
+  const rows = effectiveRows(
+    source ? (data?.simulationWeatherChanges ?? []) : [],
+    excluded,
+  );
   const used = usedChanges(rows, excluded);
   const starts = used.filter((r) => r.kind === "START_OF_NIGHT").length;
   const newPlans = used.length - starts;
@@ -228,8 +280,9 @@ export function WeatherChangesDialog({
         <DialogDescription>
           Each change at or before a night&apos;s start sets the conditions the
           night starts with (the latest wins). Each change during a night is a
-          weather change event: its site is planned again from then on. Nights
-          with no change use the current weather.
+          weather change event: its site is planned again from then on. The
+          first night starts with the current weather if no change sets it;
+          later nights keep the weather the last change left.
         </DialogDescription>
 
         <div className="flex flex-row flex-wrap items-end gap-3">
@@ -308,17 +361,20 @@ export function WeatherChangesDialog({
             </TableHeader>
             <TableBody>
               {rows.map((row) => {
-                const ignored = row.kind === "IGNORED";
-                const included = !ignored && !excluded.has(rowKey(row));
+                // A replaced change can still be ticked: it starts the night
+                // if the changes after it are left out.
+                const usable = canBeUsed(row);
+                const included = usable && !excluded.has(rowKey(row));
+                const used = included && row.kind !== "IGNORED";
                 return (
                   <TableRow
                     key={rowKey(row)}
-                    className={cn(!included && "opacity-50")}
+                    className={cn(!used && "opacity-50")}
                   >
                     <TableCell>
                       <Checkbox
                         checked={included}
-                        disabled={ignored}
+                        disabled={!usable}
                         onCheckedChange={(checked) =>
                           toggle(row, checked === true)
                         }

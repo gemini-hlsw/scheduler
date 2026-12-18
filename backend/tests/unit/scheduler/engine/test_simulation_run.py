@@ -219,6 +219,12 @@ def _run_engine():
         engine.scp.collector.get_night_length.side_effect = lambda site, night: windows[(site, night)]
         engine.scp.selector.update_site_variant.side_effect = lambda site, v: engine.calls.append(("weather", site, v))
 
+        def accounting_snapshot(plans, site):
+            # The undo of the charge that follows, recorded when it runs.
+            return lambda: engine.calls.append(("undo", site, plans))
+
+        engine.scp.collector.accounting_snapshot.side_effect = accounting_snapshot
+
         def run_rt(start_timeslot, ongoing, night_idx, group_kept=frozenset()):
             plans = MagicMock(night_idx=night_idx)
             plans.plans = {site: MagicMock(visits=[]) for site in ALL_SITES}
@@ -370,6 +376,89 @@ async def test_a_failed_plan_is_sent_and_the_night_goes_on(_quiet_engine):
     assert type(sent[0]).__name__ == "NightPlansError"
     assert sent[0].error == "no plan"
     assert len(sent) == 4
+
+
+def _fail_plan_number(engine, number, *, stitch=False):
+    """Make the engine's plan of that number (1 for the first) fail, in the optimizer or after it."""
+    build = engine.build.side_effect
+    count = []
+
+    async def build_with_a_failure():
+        await build()
+        run_rt = engine.scp.run_rt.side_effect
+
+        def flaky(*args, **kwargs):
+            count.append(True)
+            plans = run_rt(*args, **kwargs)
+            if len(count) == number:
+                if not stitch:
+                    raise RuntimeError("no plan")
+                engine.timeline.add.side_effect = _fail_once(engine.timeline)
+            return plans
+
+        engine.scp.run_rt.side_effect = flaky
+
+    engine.build.side_effect = build_with_a_failure
+
+
+def _fail_once(timeline):
+    def add(*args, **kwargs):
+        timeline.add.side_effect = None
+        raise RuntimeError("no stitch")
+
+    return add
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stitch", [False, True], ids=["optimizer fails", "stitching fails"])
+async def test_a_failed_replan_undoes_its_charge_and_the_old_plan_stays_in_effect(_quiet_engine, stitch):
+    """
+    The weather replan of GS charges GS's first plan up to the change, then fails. The charge
+    is undone and the first plan, still the one in the timeline, is charged once, in full, at
+    the end of the night, never the plan that failed.
+    """
+    engine, queue = _run_engine()
+    during = WeatherChange(site=Site.GS, time=_START + timedelta(hours=3), variant=MagicMock())
+    _fail_plan_number(engine, 2, stitch=stitch)
+
+    _, sent = await _run(engine, queue, [during])
+
+    assert [type(r).__name__ for r in sent].count("NightPlansError") == 1
+    plans = [c[2] for c in engine.calls if c[0] == "plan"]
+    first_gs = plans[0]
+    night_0 = engine.calls[: engine.calls.index(("night", 1))]
+    steps = [c[:2] if c[0] not in ("charge", "undo") else (c[0], c[1], c[2] is first_gs) for c in night_0]
+    assert steps == [
+        ("night", 0),
+        ("plan", 0),
+        ("weather", Site.GS),
+        ("charge", Site.GS, True),
+        # The replan, computed (and recorded by the fake optimizer) before it fails.
+        ("plan", 0),
+        ("undo", Site.GS, True),
+        ("plan", 0),
+        ("charge", Site.GS, True),
+        ("charge", Site.GN, False),
+    ]
+    end_of_night_gs = [c for c in night_0 if c[0] == "charge"][1]
+    assert end_of_night_gs[3] is None
+
+
+@pytest.mark.asyncio
+async def test_a_plan_is_in_effect_only_once_it_is_in_the_timeline(_quiet_engine):
+    engine, queue = _run_engine()
+    await engine.prepare(OnDemandScheduleEvent(site=None, time=None, description="run"))
+    plans = engine._plan({Site.GS: {0: 0}}, {}, 0, frozenset({Site.GS}))
+
+    assert engine._plans_in_effect == {}
+    engine._plan_took_effect(MagicMock(), MagicMock())
+    assert engine._plans_in_effect == {Site.GS: plans}
+
+    # Planned again: the charge is undone on failure, and the plan stays in effect.
+    engine._plan({Site.GS: {0: 10}}, {}, 0, frozenset({Site.GS}))
+    engine._plan_failed()
+    assert engine._plans_in_effect == {Site.GS: plans}
+    assert [c[0] for c in engine.calls] == ["plan", "charge", "plan", "undo"]
 
 
 @pytest.mark.asyncio
