@@ -12,9 +12,23 @@ from scheduler.graphql_mid.types import NewPlansRT
 from scheduler.services import logger_factory
 from scheduler.core.events.queue import Event
 
-__all__ = ["SchedulerQueue", "RealTimeSchedulerQueue", "MultiNightSchedulerQueue"]
+__all__ = ["EventHandlingError", "SchedulerQueue", "RealTimeSchedulerQueue", "MultiNightSchedulerQueue"]
 
 _logger = logger_factory.create_logger(__name__)
+
+
+class EventHandlingError(Exception):
+    """
+    The callback of ``consume_events`` failed for an event already taken off the queue.
+
+    It carries the event, so the consumer still knows what it took: an end of night that
+    failed must still end the night. The callback's error is its ``__cause__``, and its message
+    this one's.
+    """
+
+    def __init__(self, event: Event, cause: Exception):
+        super().__init__(str(cause))
+        self.event = event
 
 
 class SchedulerQueue(ABC):
@@ -72,6 +86,9 @@ class SchedulerQueue(ABC):
 
         Returns:
             The event and what the callback returned for it.
+
+        Raises:
+            EventHandlingError: the callback failed; it holds the event.
         """
 
         event = await self.get()
@@ -93,7 +110,7 @@ class SchedulerQueue(ABC):
 
         except Exception as e:
             _logger.error(f"Error trying to consume event {event.description}: {e}")
-            raise
+            raise EventHandlingError(event, e) from e
 
     async def close(self):
         """

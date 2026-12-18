@@ -33,7 +33,7 @@ from scheduler.core.events.queue.events import (
 )
 from scheduler.core.events.queue.event_history import EventHistory
 from scheduler.core.events.queue.plan_status import PlanStatusTracker
-from scheduler.core.events.queue.scheduler_queue_client import SchedulerQueue
+from scheduler.core.events.queue.scheduler_queue_client import EventHandlingError, SchedulerQueue
 from scheduler.core.statscalculator import StatCalculator
 from scheduler.graphql_mid.types import NewNightPlans, SNightTimelines, SRunSummary
 from scheduler.graphql_mid.types import NightPlansError, ProposedNightPlans
@@ -502,6 +502,13 @@ class EngineRT(ABC):
         self._plan_took_effect(event, response)
         return response
 
+    async def _report_failure(self, error: Exception) -> None:
+        """An event, or its plan, failed: every subscriber is told, and the loop goes on."""
+        traceback.print_exception(error)
+        _logger.error(f"Error in scheduler process: {error}")
+        self._plan_failed()
+        await self._broadcast(NightPlansError(error=str(error)))
+
     async def _broadcast(self, response) -> None:
         for q in plan_response_subscribers.get(self.process_id, set()):
             await q.put(response)
@@ -551,13 +558,20 @@ class EngineRT(ABC):
         Consume the events of the queue one at a time, in every mode: each goes through
         handle_event, and a plan it gets is sent to every subscriber of this process at once.
         At the end of the night it goes on to the next night or returns, as _night_ended says.
+        An event whose handling fails is reported to the subscribers, and the loop goes on;
+        an end of night that fails still ends the night, or the loop would wait for an event
+        that never comes.
         """
         try:
             # Run the event loop while still in the same night
             while True:
                 try:
                     # Wait for the next event
-                    event, plan = await self.scheduler_queue.consume_events(self.handle_event)
+                    try:
+                        event, plan = await self.scheduler_queue.consume_events(self.handle_event)
+                    except EventHandlingError as e:
+                        await self._report_failure(e)
+                        event, plan = e.event, None
                     _logger.debug(f"Received scheduler event: {event}")
 
                     # Check if we have reached the end of the night
@@ -578,10 +592,7 @@ class EngineRT(ABC):
                     await self._broadcast(plan)
 
                 except Exception as e:
-                    traceback.print_exc()
-                    _logger.error(f"Error in scheduler process: {e}")
-                    self._plan_failed()
-                    await self._broadcast(NightPlansError(error=str(e)))
+                    await self._report_failure(e)
 
         except asyncio.CancelledError:
             _logger.info("Scheduler process was cancelled.")

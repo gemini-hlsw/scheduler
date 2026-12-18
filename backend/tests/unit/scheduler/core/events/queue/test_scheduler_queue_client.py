@@ -8,6 +8,7 @@ import pytest
 
 from scheduler.core.events.queue.events import OnDemandScheduleEvent
 from scheduler.core.events.queue.scheduler_queue_client import (
+    EventHandlingError,
     MultiNightSchedulerQueue,
     RealTimeSchedulerQueue,
     SchedulerQueue,
@@ -74,6 +75,24 @@ async def test_both_queues_hand_the_next_event_to_the_callback(queue_class):
 
     assert event.description == "a"
     assert result == "plan for a"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("queue_class", [RealTimeSchedulerQueue, MultiNightSchedulerQueue])
+async def test_a_failed_callback_still_says_which_event_it_took(queue_class):
+    queue = queue_class()
+    await queue.add_schedule_event(_event(1, "a"))
+    cause = RuntimeError("boom")
+
+    async def callback(event):
+        raise cause
+
+    with pytest.raises(EventHandlingError, match="boom") as raised:
+        await queue.consume_events(callback)
+
+    assert raised.value.event.description == "a"
+    assert raised.value.__cause__ is cause
+    assert queue.empty()
 
 
 @pytest.mark.asyncio

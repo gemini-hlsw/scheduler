@@ -3,7 +3,7 @@
 """The engine core and what each mode's engine does differently with it."""
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from lucupy.minimodel import Site
@@ -13,9 +13,12 @@ from scheduler.core.events.queue import NightlyTimelineStore
 from datetime import datetime, UTC
 
 from scheduler.core.events.queue.events import EndOfNightEvent, OnDemandScheduleEvent
+from scheduler.core.events.queue.scheduler_queue_client import EventHandlingError, MultiNightSchedulerQueue
 from scheduler.engine.engineRT import EngineRT
 from scheduler.engine.multi_night_engine import MultiNightEngine
 from scheduler.engine.realtime_engine import RealTimeEngine
+from scheduler.graphql_mid.types import NightPlansError
+from scheduler.shared_queue import plan_response_subscribers
 
 
 def _engine(engine_class, store=None):
@@ -81,3 +84,39 @@ async def test_operation_waits_for_the_next_night_and_a_multi_night_run_returns(
     simulation.scheduler_queue.consume_events = AsyncMock(return_value=(end_of_night, None))
     await simulation.run()
     assert simulation.scheduler_queue.consume_events.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_multi_night_run_still_ends_when_its_end_of_night_fails():
+    """The end-of-night charge failing must not leave the run waiting on an empty queue."""
+    queue = MultiNightSchedulerQueue()
+    end_of_night = EndOfNightEvent(site=None, time=None, description="End of night")
+    await queue.add_schedule_event(end_of_night)
+    simulation = _engine(MultiNightEngine)
+    simulation.scheduler_queue = queue
+    simulation.scp = MagicMock()
+    simulation._end_night = AsyncMock(side_effect=RuntimeError("charge failed"))
+    subscriber = asyncio.Queue()
+
+    with patch.dict(plan_response_subscribers, {"test": {subscriber}}):
+        await asyncio.wait_for(simulation.run(), timeout=5)
+
+    simulation._end_night.assert_awaited_once_with(end_of_night)
+    error = subscriber.get_nowait()
+    assert isinstance(error, NightPlansError)
+    assert error.error == "charge failed"
+    assert subscriber.empty()
+
+
+@pytest.mark.asyncio
+async def test_operation_still_ends_the_night_when_its_end_of_night_fails():
+    end_of_night = EndOfNightEvent(site=None, time=None, description="End of night")
+    operation = _engine(RealTimeEngine)
+    failed = EventHandlingError(end_of_night, RuntimeError("boom"))
+    operation.scheduler_queue.consume_events = AsyncMock(side_effect=[failed, asyncio.CancelledError()])
+    operation._night_ended = AsyncMock(return_value=True)
+
+    with pytest.raises(asyncio.CancelledError):
+        await operation.run()
+
+    operation._night_ended.assert_awaited_once_with(end_of_night)
