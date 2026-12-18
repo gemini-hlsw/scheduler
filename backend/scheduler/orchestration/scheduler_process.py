@@ -15,7 +15,6 @@ from scheduler.services.logger_factory import create_logger
 from scheduler.shared_queue import plan_response_subscribers, last_plan_responses
 from scheduler.engine import SchedulerParameters
 from scheduler.engine import RealTimeEngine
-from scheduler.core.builder.modes import realtime_profile
 
 _logger = create_logger(__name__, with_id=False)
 
@@ -108,7 +107,6 @@ class SchedulerProcess:
             self.params.sites,
             self.scheduler_queue,
             self.nightly_timeline_store,
-            real_time_events=realtime_profile(self.params.mode).real_time_events,
         )
 
         # Start night monitor

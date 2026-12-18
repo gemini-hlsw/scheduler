@@ -1,5 +1,5 @@
 version = 1
-revision = 2
+revision = 3
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -188,7 +188,7 @@ version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "frozenlist" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13' or (extra == 'group-9-scheduler-gpp-dev' and extra == 'group-9-scheduler-gpp-prod')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/61/62/06741b579156360248d1ec624842ad0edf697050bbaf7c3e46394e106ad1/aiosignal-1.4.0.tar.gz", hash = "sha256:f47eecd9468083c2029cc99945502cb7708b082c232f9aca65da147157b251c7", size = 25007, upload-time = "2025-07-03T22:54:43.528Z" }
 wheels = [
@@ -231,7 +231,7 @@ source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "idna" },
     { name = "sniffio" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13' or (extra == 'group-9-scheduler-gpp-dev' and extra == 'group-9-scheduler-gpp-prod')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/f1/b4/636b3b65173d3ce9a38ef5f0522789614e590dab6a8d505340a4efe4c567/anyio-4.10.0.tar.gz", hash = "sha256:3f3fae35c96039744587aa5b8371e7e8e603c0702999535961dd336026973ba6", size = 213252, upload-time = "2025-08-04T08:54:26.451Z" }
 wheels = [
@@ -1082,7 +1082,7 @@ wheels = [
 
 [[package]]
 name = "gpp-client"
-version = "26.12.1.dev2"
+version = "26.12.1.dev3"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -1101,9 +1101,9 @@ dependencies = [
     { name = "typer" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/21/46/6ed72546bbb5dd77abde2570dfa3a261669804f1a26a086cf133279cc691/gpp_client-26.12.1.dev2.tar.gz", hash = "sha256:5c9bc9ac49419ff18a09ef258da544b1e3e3bd3fd15a45d11495b7b6b4b8c023", size = 272173, upload-time = "2026-12-15T18:48:02.906Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f2/30/08c4557b76206106c93a0e73abfad887468af6e83344e329b0fcb44fd810/gpp_client-26.12.1.dev3.tar.gz", hash = "sha256:d02d50aeb62bfccf6b02da9383f560c530de517ac87f1ec9c9e905788dc623a6", size = 273235, upload-time = "2026-12-17T15:58:07.043Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/08/65/2f4f2e066ffd84950f33593e9d2470ae1c2c454b94d869209c6b145645bb/gpp_client-26.12.1.dev2-py3-none-any.whl", hash = "sha256:4c0ad41c7ea41650f64910bd594b5d9b6eb19f88b6c524f2d27793511f3a29e0", size = 311511, upload-time = "2026-12-15T18:48:01.261Z" },
+    { url = "https://files.pythonhosted.org/packages/42/4f/f215c989374bc3654306971a19d8b1f2b73869a6147a10e30fdb77adadc3/gpp_client-26.12.1.dev3-py3-none-any.whl", hash = "sha256:b9a55b5ce94fcc23467c7c64e2461a9bd2f10e2fc5b552b4ca609d4deb25c0df", size = 312548, upload-time = "2026-12-17T15:58:05.731Z" },
 ]
 
 [[package]]
@@ -3028,7 +3028,7 @@ docs = [
     { name = "mkdocstrings-python" },
 ]
 gpp-dev = [
-    { name = "gpp-client", version = "26.12.1.dev2", source = { registry = "https://pypi.org/simple" } },
+    { name = "gpp-client", version = "26.12.1.dev3", source = { registry = "https://pypi.org/simple" } },
 ]
 gpp-prod = [
     { name = "gpp-client", version = "26.11.2", source = { registry = "https://pypi.org/simple" } },
@@ -3085,7 +3085,7 @@ docs = [
     { name = "mkdocs-mermaid2-plugin", specifier = ">=1.2.1" },
     { name = "mkdocstrings-python", specifier = ">=1.16.12" },
 ]
-gpp-dev = [{ name = "gpp-client", specifier = ">=26.12.1.dev2,==26.12.1.*,!=26.12.1" }]
+gpp-dev = [{ name = "gpp-client", specifier = ">=26.12.1.dev3,==26.12.1.*,!=26.12.1" }]
 gpp-prod = [{ name = "gpp-client", specifier = "==26.11.2" }]
 
 [[package]]

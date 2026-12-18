@@ -11,8 +11,8 @@ core's hooks:
   night at a time by the `MultiNightManager`.
 
 Besides the engine, the modes differ in where the events come from and in who receives the
-plans. The server's mode also has a small **profile** (`RealtimeProfile` in
-`scheduler/core/builder/modes.py`), read by the operation process and its Night Monitor.
+plans. A server started in SIMULATION mode also runs an operation process (a `RealTimeEngine`
+and its Night Monitor), which behaves exactly as in OPERATION mode.
 
 ## Overview
 
@@ -85,7 +85,7 @@ sequenceDiagram
     loop every event
         Q->>E: next event (in arrival order)
         E->>E: handle_event: record in the event history
-        alt not an operator's request (plan_only_on_request)
+        alt not an operator's request
             E->>E: recorded only, no plan
         else an operator asked for a plan
             E->>P: build(): Collector rebuilt from the ODB
@@ -181,8 +181,8 @@ flowchart TD
     COND --> DECIDE
 
     DECIDE{"triggers_plan"}
-    DECIDE -- "RealTimeEngine with<br/>plan_only_on_request" --> REQ{"Operator's request?"}
-    DECIDE -- "otherwise (MultiNightEngine)" --> RULES{"Inside the night<br/>of its site?"}
+    DECIDE -- "RealTimeEngine" --> REQ{"Operator's request?"}
+    DECIDE -- "MultiNightEngine<br/>(the core's rule)" --> RULES{"Inside the night<br/>of its site?"}
     REQ -- yes --> T[plan]
     REQ -- no --> F[no plan]
     RULES -- "evening twilight, or<br/>start < time < end" --> T
@@ -218,7 +218,7 @@ flowchart TD
 | Hook | `RealTimeEngine` (operation) | `MultiNightEngine` (simulation run) |
 |---|---|---|
 | `_event_received` | Nothing: the pipeline is rebuilt for the plan | Applies a weather change to the pipeline; at a morning twilight or the end of the night, charges what is left of the plans |
-| `triggers_plan` | Only an operator's request, while the profile says `plan_only_on_request`; otherwise the core's rule | The core's rule: every event inside a night of its site |
+| `triggers_plan` | Only an operator's request; other events are recorded only | The core's rule: every event inside a night of its site |
 | `_prepare_plan` | Rebuilds the pipeline from the ODB and reads the weather service | Nothing: `prepare()` built it once for every night |
 | `_plan` | The core's: `run_rt` | Charges the plan each site gives up, then `run_rt` |
 | `_proposes_plan` / `_propose` | Later plans of a night wait for `decidePlan` | Never: each plan takes effect at once |
@@ -228,16 +228,6 @@ flowchart TD
 
 Only `RealTimeEngine` has `decide_plan`. Only `MultiNightEngine` has `prepare`, `start_night`,
 `night_windows` and `night_plans`, which the `MultiNightManager` calls.
-
-## What the profile changes
-
-The profile belongs to the server's mode, OPERATION or SIMULATION, and is read by its
-scheduler process. Both modes use the same profile for now. A simulation run does not use it.
-
-| Profile field | Operation | Effect |
-|---|---|---|
-| `real_time_events` | yes | Night events reach the queue when their time comes, or all at once |
-| `plan_only_on_request` | yes | Only an operator's request plans, or every event inside a night |
 
 ## Inputs and outputs
 

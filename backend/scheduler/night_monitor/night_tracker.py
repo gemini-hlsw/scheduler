@@ -39,22 +39,18 @@ class NightTracker:
         date: datetime,
         sites: FrozenSet[Site],
         scheduler_queue: SchedulerQueue,
-        real_time_events: bool = True,
     ):
         """
         Constructor for NightTracker.
         Args:
             date (datetime): The date for which to track night events.
             sites (Frozenset[site): List of site objects to track events for.
-            real_time_events (bool): Queue each night event when its time comes (True), or all
-                of them at once (False). See RealtimeProfile.real_time_events.
         """
         # Set night date
         # self.date = date
         self.date = datetime.now(UTC)
         self.sites = sites
         self.scheduler_queue = scheduler_queue
-        self.real_time_events = real_time_events
         self.sorted_night_events: List[NightEvent] = []
 
     def _compute_sorted_night_events(self) -> List[NightEvent]:
@@ -164,9 +160,8 @@ class NightTracker:
 
     async def start_tracking(self):
         """
-        This should be a thread or async process that
-        In RT should add events to the scheduler queue when an event time is reached
-        In non-RT should add all events to the scheduler queue at once
+        Add each night event to the scheduler queue when its time is reached, night after night.
+        (A multi-night simulation run replays its nights through MultiNightSchedulerQueue instead.)
         """
         # Compute the night events off the loop before tracking them.
         await self.prepare()
@@ -174,14 +169,6 @@ class NightTracker:
         schedule_queue = self.scheduler_queue
         now = datetime.now(UTC)
 
-        if not self.real_time_events:
-            _logger.info("Starting non-real-time tracking of night events")
-            for night_event in self.sorted_night_events:
-                if self._should_trigger_plan(night_event):
-                    await schedule_queue.add_schedule_event(night_event)
-            return
-
-        # Real-time mode
         _logger.info("Starting real-time tracking of night events")
         # One continuous night after another for as long as the process lives. Restarts land at any
         # time, so stopping at End of Night left the next night, GN included, unplanned until the next restart.

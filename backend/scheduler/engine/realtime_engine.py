@@ -11,7 +11,6 @@ from uuid import uuid4
 
 from lucupy.minimodel import Site
 
-from scheduler.core.builder.modes import RealtimeProfile, realtime_profile
 from scheduler.core.events.queue.events import EndOfNightEvent, Event
 from scheduler.core.events.queue.nightchanges import NightlyTimeline
 from scheduler.graphql_mid.types import NewNightPlans, PlanDecision, ProposedNightPlans, SNightTimelines, SRunSummary
@@ -49,8 +48,7 @@ class RealTimeEngine(EngineRT):
 
     - The pipeline is built again from the ODB for every plan, and the current weather read
       from the weather service, so each plan sees what has really been observed.
-    - Which events plan comes from the server's mode (RealtimeProfile.plan_only_on_request):
-      for now, only an operator asking for a plan.
+    - Only an operator asking for a plan computes one (triggers_plan).
     - The night's first plan takes effect at once; a later one is proposed, and only takes
       effect when an operator accepts it (decide_plan).
     - Every plan is kept in the plan archive.
@@ -62,22 +60,14 @@ class RealTimeEngine(EngineRT):
         # A plan computed while another one is in effect waits here for decide_plan.
         self.proposal: Optional[PlanProposal] = None
 
-    @property
-    def profile(self) -> RealtimeProfile:
-        """How the server's mode runs this process."""
-        return realtime_profile(self.params.mode)
-
     def triggers_plan(self, event: Event) -> bool:
         """
-        Whether an event gets a new plan computed.
+        Whether an event gets a new plan computed: only an operator asking for one does.
 
-        With ``profile.plan_only_on_request`` (operation, for now) only an operator asking for
-        one does: weather, ODB, resource, twilight and idle events are still received and
-        recorded, but leave the plan alone. Otherwise, as for every engine (EngineRT.triggers_plan).
+        Weather, ODB, resource, twilight and idle events are still received and recorded, but
+        leave the plan alone. (A multi-night run keeps the core's rule, EngineRT.triggers_plan.)
         """
-        if self.profile.plan_only_on_request:
-            return EngineRT.is_user_request(event)
-        return super().triggers_plan(event)
+        return EngineRT.is_user_request(event)
 
     async def _event_received(self, event: Event) -> None:
         # The pipeline is rebuilt for the plan, so what the event changes is applied then.

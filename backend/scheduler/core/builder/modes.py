@@ -1,7 +1,6 @@
 # Copyright (c) 2016-2024 Association of Universities for Research in Astronomy, Inc. (AURA)
 # For license information see LICENSE or https://opensource.org/licenses/BSD-3-Clause
 import os
-from dataclasses import dataclass
 from enum import Enum
 from typing import Optional, final
 
@@ -17,9 +16,7 @@ from scheduler.core.events.queue import EventQueue
 
 __all__ = [
     'SchedulerModes',
-    'RealtimeProfile',
     'REALTIME_MODES',
-    'realtime_profile',
     'dispatch_with',
 ]
 
@@ -62,50 +59,9 @@ is_simulation = app_mode == SchedulerModes.SIMULATION
 is_validation = app_mode == SchedulerModes.VALIDATION
 
 
-@final
-@dataclass(frozen=True)
-class RealtimeProfile:
-    """
-    How the server's real-time scheduler process (its RealTimeEngine and Night Monitor) behaves
-    in a mode.
-
-    Operation and simulation share the real-time architecture; every way the server's process
-    differs between them is a field here, read by the process instead of checking the mode.
-    Simulation starts as a copy of operation, so to make them differ, change a field of
-    SIMULATION's profile. A one-off simulation run is another engine (MultiNightEngine), not
-    a profile.
-    """
-
-    # Night events reach the engine when their time comes (True), or all at once when the
-    # night starts (False), so a whole night replays without waiting for it.
-    real_time_events: bool
-    # Only an operator's request computes a plan (True); weather, ODB, resource, twilight and
-    # idle events are recorded but leave the plan alone. False: every event inside the night
-    # computes a plan.
-    plan_only_on_request: bool
-
-
-_OPERATION_PROFILE = RealtimeProfile(
-    real_time_events=True,
-    plan_only_on_request=True,
-)
-
-_REALTIME_PROFILES = {
-    SchedulerModes.OPERATION: _OPERATION_PROFILE,
-    # Same as operation for now.
-    SchedulerModes.SIMULATION: _OPERATION_PROFILE,
-}
-
-# The modes that run a real-time scheduler process.
-REALTIME_MODES = frozenset(_REALTIME_PROFILES)
-
-
-def realtime_profile(mode: SchedulerModes) -> RealtimeProfile:
-    """The behavior of a real-time process in this mode. Validation has no real-time process."""
-    try:
-        return _REALTIME_PROFILES[mode]
-    except KeyError:
-        raise ValueError(f'{mode.name} mode has no real-time scheduler process.') from None
+# The modes that run a real-time scheduler process (a RealTimeEngine and its Night Monitor).
+# They run it the same way; validation has none.
+REALTIME_MODES = frozenset({SchedulerModes.OPERATION, SchedulerModes.SIMULATION})
 
 
 def dispatch_with(

@@ -10,7 +10,9 @@ from lucupy.minimodel import Site
 
 from scheduler.core.builder.modes import SchedulerModes
 from scheduler.core.events.queue import NightlyTimelineStore
-from scheduler.core.events.queue.events import EndOfNightEvent
+from datetime import datetime, UTC
+
+from scheduler.core.events.queue.events import EndOfNightEvent, OnDemandScheduleEvent
 from scheduler.engine.engineRT import EngineRT
 from scheduler.engine.multi_night_engine import MultiNightEngine
 from scheduler.engine.realtime_engine import RealTimeEngine
@@ -33,6 +35,18 @@ def _engine(engine_class, store=None):
 def test_the_core_cannot_run_without_a_mode():
     with pytest.raises(TypeError):
         _engine(EngineRT)
+
+
+@pytest.mark.parametrize(("engine_class", "plans"), [(RealTimeEngine, False), (MultiNightEngine, True)])
+def test_only_a_multi_night_run_plans_for_events_nobody_asked_for(engine_class, plans):
+    """Operation waits for an operator; a multi-night run keeps the core's rule."""
+    now = datetime(2026, 8, 26, 6, 0, tzinfo=UTC)
+    idle = OnDemandScheduleEvent(site=Site.GN, time=now, description="Scheduler idle at GN")
+    request = OnDemandScheduleEvent(site=None, time=now, description="On demand", requested_by_user=True)
+    engine = _engine(engine_class)
+
+    assert engine.triggers_plan(idle) is plans
+    assert engine.triggers_plan(request) is True
 
 
 @pytest.mark.parametrize(("engine_class", "proposes"), [(RealTimeEngine, True), (MultiNightEngine, False)])
