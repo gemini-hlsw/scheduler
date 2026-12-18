@@ -1,16 +1,22 @@
 # Copyright (c) 2016-2025 Association of Universities for Research in Astronomy, Inc. (AURA)
 # For license information see LICENSE or https://opensource.org/licenses/BSD-3-Clause
 
+import asyncio
 import threading
 from datetime import datetime, timedelta, UTC
-from typing import Any, Dict, Iterable, Optional, Tuple
+from typing import Any, Dict, Iterable, Optional, Set, Tuple
 
 from gpp_client.generated.enums import ExecutionEventType, SequenceCommand, SlewStage
 from lucupy.minimodel import ObservationID, Site
+from sqlalchemy import func
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from scheduler.clients.gpp import gpp
 from scheduler.core.events.queue.events import OngoingObservation
 from scheduler.services import logger_factory
+from scheduler.services.sight.calculator.constants import SITE_KEY_TO_ID
+from scheduler.services.sight.database.connection import session_scope
+from scheduler.services.sight.database.models import ExecutedObservation
 
 _logger = logger_factory.create_logger(__name__)
 
@@ -29,6 +35,11 @@ class ExecutionTracker:
     def __init__(self):
         self._current: Dict[Site, OngoingObservation] = {}
         self._lock = threading.Lock()
+        # Writes to executed_observations: one at a time, in order, as PlanArchive does.
+        self._write_lock = asyncio.Lock()
+        # Referenced until done, or the event loop may collect a running task.
+        self._tasks: Set[asyncio.Task] = set()
+        self._warned = False
 
     async def start(self):
         try:
@@ -67,15 +78,62 @@ class ExecutionTracker:
     def _handle_event(self, value: Any) -> None:
         if value.event_type == ExecutionEventType.SLEW:
             if value.slew_stage == SlewStage.START_SLEW:
-                self._start_execution(*self._parse_event(value, value.recorded_time))
+                obs_id, site, time, estimate = self._parse_event(value, value.recorded_time)
+                self._start_execution(obs_id, site, time, estimate)
+                self._record_executed(obs_id, site, time)
 
         elif value.event_type == ExecutionEventType.SEQUENCE:
             obs_id, site, time, estimate = self._parse_event(value, value.effective_time)
             if value.command == SequenceCommand.START:
                 self._start_execution(obs_id, site, time, estimate)
+                self._record_executed(obs_id, site, time)
             elif value.command in (SequenceCommand.STOP, SequenceCommand.ABORT):
                 self._end_execution(obs_id, site)
+                # Also when the start was missed (before this tracker listened): it still ran.
+                self._record_executed(obs_id, site, time)
             # PAUSE and CONTINUE leave the observation executing.
+
+    def _record_executed(self, obs_id: ObservationID, site: Site, time: datetime) -> None:
+        """
+        Store that the observation ran, for the Sight retention job. Returns at once; the write runs later.
+
+        Best-effort: a missing DATABASE_URL, an unmigrated table or a DB error is only logged. A lost
+        write only means the observation's visibility rows are deleted later, when its program ends.
+        """
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(self._write_executed(obs_id.id, SITE_KEY_TO_ID[site.name], time))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _write_executed(self, observation_id: str, site_id: int, time: datetime) -> None:
+        async with self._write_lock:
+            try:
+                stmt = pg_insert(ExecutedObservation).values(
+                    observation_id=observation_id, site_id=site_id, first_executed_at=time, last_executed_at=time
+                )
+                stmt = stmt.on_conflict_do_update(
+                    index_elements=[ExecutedObservation.observation_id],
+                    set_={
+                        'site_id': stmt.excluded.site_id,
+                        'first_executed_at': func.least(
+                            ExecutedObservation.first_executed_at, stmt.excluded.first_executed_at
+                        ),
+                        'last_executed_at': func.greatest(
+                            ExecutedObservation.last_executed_at, stmt.excluded.last_executed_at
+                        ),
+                    },
+                )
+                async with session_scope() as session:
+                    await session.execute(stmt)
+            except Exception as e:
+                # Once at warning level, so a server without the table or DB says so without
+                # repeating it for every execution event of the night.
+                log = _logger.debug if self._warned else _logger.warning
+                self._warned = True
+                log(f'Could not store executed observation {observation_id} in executed_observations: {e}')
 
     @staticmethod
     def _parse_event(value: Any, timestamp: Any) -> Tuple[ObservationID, Site, datetime, Optional[timedelta]]:

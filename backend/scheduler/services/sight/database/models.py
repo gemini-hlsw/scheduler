@@ -366,3 +366,53 @@ class GeneratedPlan(Base):
 
     def __repr__(self) -> str:
         return f"<GeneratedPlan {self.id} {self.status} event={self.event_type}>"
+
+
+class ExecutedObservation(Base):
+    """
+    An observation the ODB reported executing (a SLEW or SEQUENCE event), written by the
+    operation dyno's execution tracker.
+
+    Together with ``SightObservation.gone_since`` this tells the retention job an observation
+    was completed without asking the ODB: it ran, and it is no longer READY / ONGOING.
+    """
+
+    __tablename__ = "executed_observations"
+
+    observation_id: Mapped[str] = mapped_column(String(255), primary_key=True, comment="Reference label")
+    site_id: Mapped[int] = mapped_column(SmallInteger, ForeignKey("sites.id"), nullable=False)
+    first_executed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_executed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    def __repr__(self) -> str:
+        return f"<ExecutedObservation {self.observation_id} last={self.last_executed_at}>"
+
+
+class SightObservation(Base):
+    """
+    Every observation the aggregator has computed visibility for, and whether it is still in
+    the program dump (READY / ONGOING). Kept by the aggregator on each run, read by the
+    retention job.
+
+    ``gone_since`` is set on the first run the observation is missing from the dump and cleared
+    if it comes back. ``retired_at`` is when the retention job counted it as completed.
+    ``target_name`` and ``window_end`` are kept from the last run that saw it, so the retention
+    job can still tell when a target's observations are all completed or expired.
+    """
+
+    __tablename__ = "sight_observations"
+    __table_args__ = (
+        Index("ix_sight_observations_retired_at", "retired_at"),
+        Index("ix_sight_observations_target_name", "target_name"),
+    )
+
+    observation_id: Mapped[str] = mapped_column(String(255), primary_key=True, comment="Reference label")
+    # By name, as Stage 1 keys targets: a new target has no id yet when the registry is updated.
+    target_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, comment="targets.name")
+    window_end: Mapped[Optional[date]] = mapped_column(Date, nullable=True, comment="Last night of its program")
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    gone_since: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    retired_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    def __repr__(self) -> str:
+        return f"<SightObservation {self.observation_id} gone_since={self.gone_since}>"
