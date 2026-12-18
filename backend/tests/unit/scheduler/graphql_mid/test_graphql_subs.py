@@ -1,5 +1,5 @@
 import pytest
-from lucupy.minimodel import ALL_SITES
+from lucupy.minimodel import ALL_SITES, Site
 
 
 RUN_SCHEDULE_SUB = """
@@ -122,6 +122,34 @@ def _fake_plans():
     return NewNightPlans(night_plans=MagicMock(), plans_summary=MagicMock())
 
 
+def _simulation_run(*results):
+    """Stands in for run_simulation_plan: a run sending ``results`` (default: one plan) in turn."""
+    from unittest.mock import MagicMock
+
+    sent = results or (_fake_plans(),)
+
+    async def run(*_args, **_kwargs):
+        for result in sent:
+            yield result
+
+    return MagicMock(side_effect=run)
+
+
+async def _all_results(schema, query: str):
+    """Every result of a subscription, until it ends."""
+    import asyncio
+
+    sub = await schema.subscribe(query)
+    results = []
+    try:
+        while True:
+            results.append(await asyncio.wait_for(sub.__anext__(), timeout=5))
+    except StopAsyncIteration:
+        return results
+    finally:
+        await sub.aclose()
+
+
 @pytest.mark.asyncio
 async def test_run_schedule_sends_the_plans_to_its_subscriber(set_observatory_properties, scheduler_schema):
     """The subscriber gets the computed plans themselves, not the raw asyncio.to_thread coroutine."""
@@ -142,14 +170,14 @@ async def test_run_schedule_sends_the_plans_to_its_subscriber(set_observatory_pr
 async def test_a_simulation_run_uses_the_operation_pipeline(set_observatory_properties, scheduler_schema):
     """A SIMULATION run is computed for its subscriber alone by a private EngineRT (the operation
     pipeline), not by the batch Engine, and without the operation process: none exists here."""
-    from unittest.mock import AsyncMock, patch
+    from unittest.mock import patch
 
     from scheduler.core.builder.modes import SchedulerModes
 
     with (
         patch("scheduler.core.builder.modes.app_mode", SchedulerModes.SIMULATION),
         patch("scheduler.graphql_mid.schema.sync_schedule") as batch,
-        patch("scheduler.graphql_mid.schema.run_simulation_plan", new=AsyncMock(return_value=_fake_plans())) as rt,
+        patch("scheduler.graphql_mid.schema.run_simulation_plan", new=_simulation_run()) as rt,
     ):
         result = await _first_result(scheduler_schema, _run_schedule_sub(mode="SIMULATION", sites="ALL_SITES"))
 
@@ -163,13 +191,36 @@ async def test_a_simulation_run_uses_the_operation_pipeline(set_observatory_prop
 
 
 @pytest.mark.asyncio
+async def test_a_simulation_run_sends_every_plan_as_it_comes(set_observatory_properties, scheduler_schema):
+    """Each plan of the night goes to the subscriber as the engine computes it, a failed one
+    included, then all the nights' plans, and the subscription ends."""
+    from unittest.mock import patch
+
+    from scheduler.core.builder.modes import SchedulerModes
+    from scheduler.graphql_mid.types import NightPlansError
+
+    sent = (_fake_plans(), NightPlansError(error="no plan"), _fake_plans())
+    with (
+        patch("scheduler.core.builder.modes.app_mode", SchedulerModes.SIMULATION),
+        patch("scheduler.graphql_mid.schema.run_simulation_plan", new=_simulation_run(*sent)),
+    ):
+        results = await _all_results(scheduler_schema, _run_schedule_sub(mode="SIMULATION", sites="ALL_SITES"))
+
+    assert [r.data["runSchedule"]["__typename"] for r in results] == [
+        "NewNightPlans",
+        "NightPlansError",
+        "NewNightPlans",
+    ]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("nights, accepted", [(3, True), (4, False), (0, False)])
 async def test_a_simulation_run_plans_the_nights_its_range_holds(
     set_observatory_properties, scheduler_schema, nights, accepted
 ):
     """A simulation run plans as many nights as asked, but no more than its visibility range
     (here 3 days) holds: more is refused, not cut short."""
-    from unittest.mock import AsyncMock, patch
+    from unittest.mock import patch
 
     from scheduler.core.builder.modes import SchedulerModes
 
@@ -178,7 +229,7 @@ async def test_a_simulation_run_plans_the_nights_its_range_holds(
     )
     with (
         patch("scheduler.core.builder.modes.app_mode", SchedulerModes.SIMULATION),
-        patch("scheduler.graphql_mid.schema.run_simulation_plan", new=AsyncMock(return_value=_fake_plans())) as rt,
+        patch("scheduler.graphql_mid.schema.run_simulation_plan", new=_simulation_run()) as rt,
     ):
         result = await _first_result(scheduler_schema, query)
 
@@ -194,13 +245,13 @@ async def test_a_simulation_run_plans_the_nights_its_range_holds(
 @pytest.mark.parametrize("sites", ["GN", "GS"])
 async def test_a_simulation_run_plans_both_sites(set_observatory_properties, scheduler_schema, sites):
     """As in operation, a simulation plan always covers both sites, so a one-site run is refused."""
-    from unittest.mock import AsyncMock, patch
+    from unittest.mock import patch
 
     from scheduler.core.builder.modes import SchedulerModes
 
     with (
         patch("scheduler.core.builder.modes.app_mode", SchedulerModes.SIMULATION),
-        patch("scheduler.graphql_mid.schema.run_simulation_plan", new=AsyncMock()) as rt,
+        patch("scheduler.graphql_mid.schema.run_simulation_plan", new=_simulation_run()) as rt,
     ):
         result = await _first_result(scheduler_schema, _run_schedule_sub(mode="SIMULATION", sites=sites))
 
@@ -342,3 +393,39 @@ async def test_concurrent_runs_only_reach_their_own_subscriber(set_observatory_p
     assert run.call_count == 2
     assert got[0].data["runSchedule"]["__typename"] == "NewNightPlans"
     assert got[1].data["runSchedule"] == {"__typename": "NightPlansError", "error": "second run"}
+
+
+@pytest.mark.asyncio
+async def test_a_simulation_run_gets_its_weather_changes(set_observatory_properties, scheduler_schema):
+    from unittest.mock import patch
+
+    from scheduler.core.builder.modes import SchedulerModes
+
+    weather = """, weatherChanges: [
+        {site: GS, time: "2018-10-22T02:30:00-03:00", iq: 0.7, cc: 0.5, windDirection: 270, windSpeed: 5},
+        {site: GN, time: "2018-10-21T23:30:00-10:00", iq: 0.2, cc: 0.8, wv: 0.5}
+    ]"""
+    query = _run_schedule_sub(weather, mode="SIMULATION", sites="ALL_SITES")
+    with (
+        patch("scheduler.core.builder.modes.app_mode", SchedulerModes.SIMULATION),
+        patch("scheduler.graphql_mid.schema.run_simulation_plan", new=_simulation_run()) as rt,
+    ):
+        result = await _first_result(scheduler_schema, query)
+
+    assert result.data["runSchedule"]["__typename"] == "NewNightPlans", result
+    gs, gn = rt.call_args.kwargs["weather_changes"]
+    assert (gs.site, gs.time.utcoffset().total_seconds(), gs.variant.iq.value, gs.variant.wv.value) == (
+        Site.GS,
+        -3 * 3600,
+        0.7,
+        1.0,  # No WV given: WV ANY.
+    )
+    assert (gn.site, gn.variant.cc.value, gn.variant.wv.value) == (Site.GN, 0.8, 0.5)
+
+
+@pytest.mark.asyncio
+async def test_only_a_simulation_run_takes_weather_changes(set_observatory_properties, scheduler_schema):
+    weather = ', weatherChanges: [{site: GN, time: "2018-10-21T23:30:00-10:00", iq: 0.2, cc: 0.8}]'
+    result = await _first_result(scheduler_schema, _run_schedule_sub(weather))
+    assert result.data["runSchedule"]["__typename"] == "NightPlansError"
+    assert "weather changes" in result.data["runSchedule"]["error"]

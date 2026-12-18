@@ -20,9 +20,12 @@ _SITES = frozenset({Site.GN})
 _DATE = datetime(2026, 8, 26, tzinfo=UTC)
 
 
+class _Prepared(Exception):
+    """Raised by a stubbed prepare, to stop start_tracking right after it."""
+
+
 def _tracker() -> NightTracker:
-    # Not real time: start_tracking queues the events and returns instead of following the night.
-    return NightTracker(_DATE, _SITES, AsyncMock(), real_time_events=False)
+    return NightTracker(_DATE, _SITES, AsyncMock())
 
 
 def test_construction_computes_nothing():
@@ -84,8 +87,11 @@ async def test_prepare_is_idempotent():
 async def test_start_tracking_prepares_first():
     # Nothing else calls prepare, so start_tracking owns it: without this the tracker
     # would iterate an empty event list and the night would never advance.
+    # start_tracking follows the nights forever, so prepare stops it before it starts.
     tracker = _tracker()
-    with patch.object(tracker, "prepare", AsyncMock()) as prepare:
-        await tracker.start_tracking()
+    with patch.object(tracker, "prepare", AsyncMock(side_effect=_Prepared())) as prepare:
+        with pytest.raises(_Prepared):
+            await tracker.start_tracking()
 
     prepare.assert_awaited_once()
+    tracker.scheduler_queue.add_schedule_event.assert_not_called()

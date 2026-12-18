@@ -1181,7 +1181,7 @@ async def _measure_size(
     from scheduler.core.builder.modes import SchedulerModes
     from scheduler.core.events.queue import NightlyTimelineStore
     from scheduler.core.events.queue.events import OnDemandScheduleEvent
-    from scheduler.engine.engineRT import EngineRT
+    from scheduler.engine.realtime_engine import RealTimeEngine
     from scheduler.engine.params import SchedulerParameters
     from scheduler.services.loop_monitor import LoopMonitor
     from scheduler.services.telemetry import read_memory
@@ -1197,7 +1197,7 @@ async def _measure_size(
         num_nights_to_schedule=1,
     )
     # A fresh store per size: the plan history of one size must not stitch into the next.
-    engine = EngineRT(params, None, "stress", weather, NightlyTimelineStore())
+    engine = RealTimeEngine(params, None, "stress", weather, NightlyTimelineStore())
     fallbacks_before = _sight_fallbacks(reader)
     earliest_start: Optional[datetime] = None
     results: List[_PlanResult] = []

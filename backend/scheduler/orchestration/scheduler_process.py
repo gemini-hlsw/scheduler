@@ -6,7 +6,7 @@ from datetime import timedelta
 
 
 from scheduler.core.events.queue.nightly_timeline_store import NightlyTimelineStore
-from scheduler.core.events.queue.scheduler_queue_client import SchedulerQueue
+from scheduler.core.events.queue.scheduler_queue_client import RealTimeSchedulerQueue
 from scheduler.core.events.queue.event_history import EventHistory
 from scheduler.core.events.queue.plan_status import PlanStatusTracker
 from scheduler.graphql_mid.types import NightPlansError
@@ -14,8 +14,7 @@ from scheduler.night_monitor.night_monitor import NightMonitor
 from scheduler.services.logger_factory import create_logger
 from scheduler.shared_queue import plan_response_subscribers, last_plan_responses
 from scheduler.engine import SchedulerParameters
-from scheduler.engine import EngineRT
-from scheduler.core.builder.modes import realtime_profile
+from scheduler.engine import RealTimeEngine
 
 _logger = create_logger(__name__, with_id=False)
 
@@ -40,7 +39,7 @@ class SchedulerProcess:
         """
 
         self.process_id = process_id
-        self.scheduler_queue = SchedulerQueue()
+        self.scheduler_queue = RealTimeSchedulerQueue()
         self.nightly_timeline_store = NightlyTimelineStore()
         # Outlives the engine, so the UI can subscribe before the process has started it.
         self.event_history = EventHistory()
@@ -108,7 +107,6 @@ class SchedulerProcess:
             self.params.sites,
             self.scheduler_queue,
             self.nightly_timeline_store,
-            real_time_events=realtime_profile(self.params.mode).real_time_events,
         )
 
         # Start night monitor
@@ -119,7 +117,7 @@ class SchedulerProcess:
         weather_source = self.night_monitor.get_weather_source()
 
         # Initialize Real Time Engine
-        self.engine = EngineRT(
+        self.engine = RealTimeEngine(
             self.params,
             self.scheduler_queue,
             self.process_id,

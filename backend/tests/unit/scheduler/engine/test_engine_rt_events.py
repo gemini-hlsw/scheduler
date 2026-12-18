@@ -2,9 +2,8 @@
 # For license information see LICENSE or https://opensource.org/licenses/BSD-3-Clause
 """In operation, only a plan an operator asks for is computed; every other event is still recorded."""
 
-from dataclasses import replace
 from datetime import datetime, UTC
-from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from lucupy.minimodel import ALL_SITES, Site, VariantSnapshot
@@ -16,17 +15,17 @@ from scheduler.core.events.queue.events import (
     WeatherChangeEvent,
 )
 from scheduler.core.builder.modes import SchedulerModes
-from scheduler.engine.engineRT import EngineRT
+from scheduler.engine.realtime_engine import RealTimeEngine
 
 _MODULE = "scheduler.engine.engineRT"
 _TIME = datetime(2026, 8, 26, 6, 0, tzinfo=UTC)
 
 
-def _engine(mode: SchedulerModes = SchedulerModes.OPERATION) -> EngineRT:
+def _engine(mode: SchedulerModes = SchedulerModes.OPERATION) -> RealTimeEngine:
     params = MagicMock()
     params.sites = frozenset({Site.GN})
     params.mode = mode
-    engine = EngineRT(
+    engine = RealTimeEngine(
         params,
         scheduler_queue=MagicMock(),
         process_id="test",
@@ -82,19 +81,10 @@ async def test_operation_records_but_does_not_plan_for_other_events(event):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("event", _automatic_events(), ids=lambda e: type(e).__name__)
 async def test_simulation_behaves_like_operation_for_now(event):
-    """Simulation shares operation's profile until a difference is switched on in it."""
+    """The server's simulation process runs a RealTimeEngine too, and plans the same way."""
     engine = _engine(SchedulerModes.SIMULATION)
     assert await engine.handle_event(event) is None
     assert await engine.handle_event(_user_request()) == "plans"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("event", _automatic_events(), ids=lambda e: type(e).__name__)
-async def test_a_profile_that_plans_on_every_event(event):
-    engine = _engine()
-    profile = replace(engine.profile, plan_only_on_request=False)
-    with patch.object(EngineRT, "profile", PropertyMock(return_value=profile)):
-        assert await engine.handle_event(event) == "plans"
 
 
 @pytest.mark.asyncio

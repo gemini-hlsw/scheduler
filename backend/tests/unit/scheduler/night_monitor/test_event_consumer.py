@@ -8,7 +8,7 @@ import pytest_asyncio
 from unittest.mock import AsyncMock, patch, MagicMock
 
 from scheduler.core.events.queue.nightly_timeline_store import NightlyTimelineStore
-from scheduler.core.events.queue.scheduler_queue_client import SchedulerQueue
+from scheduler.core.events.queue.scheduler_queue_client import RealTimeSchedulerQueue
 from scheduler.night_monitor import EventConsumer
 from scheduler.night_monitor.event_sources import EventSourceType
 
@@ -20,7 +20,7 @@ def queue():
 
 @pytest_asyncio.fixture
 def scheduler_queue():
-    return SchedulerQueue()
+    return RealTimeSchedulerQueue()
 
 
 @pytest_asyncio.fixture

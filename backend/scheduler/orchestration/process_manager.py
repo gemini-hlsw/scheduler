@@ -61,7 +61,6 @@ class ProcessManager:
         # Add the process without parameters as those should be setup separately
         from lucupy.minimodel import ALL_SITES
 
-        # The server's mode decides how the process behaves (see RealtimeProfile).
         params = default_operation_parameters(mode=modes.app_mode)
 
         if config.app.external_ephemerides:

@@ -10,7 +10,7 @@ import pytest
 
 from scheduler.core.events.queue.events import EndOfNightEvent, OnDemandScheduleEvent
 from scheduler.core.builder.modes import SchedulerModes
-from scheduler.engine.engineRT import EngineRT
+from scheduler.engine.realtime_engine import RealTimeEngine
 from scheduler.graphql_mid.server import schema
 from scheduler.graphql_mid.types import NewNightPlans, SNightTimelines, SRunSummary
 from scheduler.shared_queue import last_plan_responses, plan_response_subscribers
@@ -78,7 +78,7 @@ async def test_nothing_is_replayed_without_a_plan():
         await sub.aclose()
 
 
-def _engine(results) -> EngineRT:
+def _engine(results) -> RealTimeEngine:
     """An engine whose queue hands out (event, plan) pairs, then stops the loop."""
     queue = MagicMock()
     queue.consume_events = AsyncMock(side_effect=[*results, asyncio.CancelledError()])
@@ -86,7 +86,7 @@ def _engine(results) -> EngineRT:
     store.reset = AsyncMock()
     params = MagicMock()
     params.mode = SchedulerModes.OPERATION
-    return EngineRT(
+    return RealTimeEngine(
         params,
         scheduler_queue=queue,
         process_id=_ID,
@@ -102,7 +102,9 @@ def _event():
 @pytest.mark.asyncio
 async def test_the_engine_keeps_the_last_published_plan():
     plans = _plans("kept")
-    await _engine([(_event(), plans), (_event(), None)]).run()
+    # The loop runs until cancelled, as on a shutdown.
+    with pytest.raises(asyncio.CancelledError):
+        await _engine([(_event(), plans), (_event(), None)]).run()
     # An event that did not plan leaves the last plan in place.
     assert last_plan_responses[_ID] is plans
 
@@ -110,5 +112,7 @@ async def test_the_engine_keeps_the_last_published_plan():
 @pytest.mark.asyncio
 async def test_the_end_of_the_night_forgets_the_plan():
     end = EndOfNightEvent(site=None, time=datetime.now(UTC), description="End of night")
-    await _engine([(_event(), _plans("old")), (end, None)]).run()
+    # The loop runs until cancelled, as on a shutdown.
+    with pytest.raises(asyncio.CancelledError):
+        await _engine([(_event(), _plans("old")), (end, None)]).run()
     assert _ID not in last_plan_responses

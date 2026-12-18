@@ -2,16 +2,14 @@
 # For license information see LICENSE or https://opensource.org/licenses/BSD-3-Clause
 
 from datetime import date
-from pathlib import Path
 from typing import Dict, FrozenSet, List, Optional, Set, Tuple, TypeAlias, TypeVar
 
 import gelidum
 from lucupy.minimodel import Site, ALL_SITES, Resource, ResourceType
 from lucupy.resource_manager import ResourceManager
 
-from definitions import ROOT_DIR
 from scheduler.services import logger_factory
-from scheduler.services.abstract import ExternalService
+from scheduler.services.abstract import ExternalService, FileBasedService
 from .event_generators import EngineeringTask, Fault, WeatherClosure, ToOActivation
 from .filters import AbstractFilter
 from .night_configuration import NightConfiguration
@@ -82,7 +80,7 @@ class ResourceService(ExternalService):
 
     def __init__(self, sites: FrozenSet[Site] = ALL_SITES, subdir: str = ''):
         self._sites = sites
-        self._path = Path(ROOT_DIR) / 'scheduler' / 'services' / 'resource' / 'data'
+        self._path = FileBasedService.data_dir('resource')
         self._common = self._path / 'common'
         self._subdir = self._path / subdir
 

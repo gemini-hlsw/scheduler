@@ -1,33 +1,46 @@
 # Copyright (c) 2016-2024 Association of Universities for Research in Astronomy, Inc. (AURA)
 # For license information see LICENSE or https://opensource.org/licenses/BSD-3-Clause
+"""
+The real-time engine core, shared by every mode.
+
+EngineRT takes events off its queue one at a time, decides which ones need a new plan, computes
+each plan and sends it to the process's subscribers. Operation (RealTimeEngine, in
+realtime_engine.py) and a multi-night simulation run (MultiNightEngine, in multi_night_engine.py)
+run this same loop; they only fill in the hooks below, for what each does differently.
+"""
 
 import asyncio
-from dataclasses import dataclass
-from datetime import datetime, UTC
+from abc import ABC, abstractmethod
 from time import time
-from typing import FrozenSet, List, Optional
-from uuid import uuid4
+from typing import FrozenSet, Optional
 import traceback
 from .params import BuildParameters, SchedulerParameters, build_params_store, default_operation_parameters
 from scheduler.core.scp.scp import SCP
-from scheduler.core.builder.modes import RealtimeProfile, dispatch_with, realtime_profile
+from scheduler.core.builder.modes import dispatch_with
 from scheduler.core.builder import Blueprints, GppBuilder
 from scheduler.core.sources import Sources
 from scheduler.services import logger_factory
 from scheduler.services.telemetry import timed
-from scheduler.services.plan_archive import PlanArchive, PlanStatus
+from scheduler.services.plan_archive import PlanArchive
 from scheduler.core.events.queue import NightlyTimelineStore
-from scheduler.core.events.queue.events import Event, EndOfNightEvent, OnDemandScheduleEvent
+from scheduler.core.events.queue.events import (
+    Event,
+    EndOfNightEvent,
+    EveningTwilightEvent,
+    MorningTwilightEvent,
+    OnDemandScheduleEvent,
+    WeatherChangeEvent,
+)
 from scheduler.core.events.queue.event_history import EventHistory
 from scheduler.core.events.queue.plan_status import PlanStatusTracker
-from scheduler.core.events.queue.scheduler_queue_client import SchedulerQueue
+from scheduler.core.events.queue.scheduler_queue_client import EventHandlingError, SchedulerQueue
 from scheduler.core.statscalculator import StatCalculator
 from scheduler.graphql_mid.types import NewNightPlans, SNightTimelines, SRunSummary
-from scheduler.graphql_mid.types import NightPlansError, PlanDecision, ProposedNightPlans
+from scheduler.graphql_mid.types import NightPlansError, ProposedNightPlans
 from scheduler.core.events.queue.nightchanges import NightlyTimeline
 from scheduler.night_monitor.event_sources import WeatherEventSource
 from scheduler.services.visibility_aggregator import coordination
-from lucupy.minimodel import NightIndex, VariantSnapshot, ImageQuality, CloudCover, Site, WaterVapor
+from lucupy.minimodel import NightIndex, ObservationID, VariantSnapshot, ImageQuality, CloudCover, Site, WaterVapor
 from lucupy.timeutils import time2slots
 from astropy.coordinates import Angle
 from astropy import units as u
@@ -36,29 +49,27 @@ from astropy import units as u
 __all__ = ['EngineRT']
 
 from ..core.components.ranker import DefaultRanker
-from ..shared_queue import plan_response_subscribers, last_plan_responses, pending_plan_responses
+from ..shared_queue import plan_response_subscribers, last_plan_responses
 
 _logger = logger_factory.create_logger(__name__)
 
 
-@dataclass(frozen=True)
-class PlanProposal:
+class EngineRT(ABC):
     """
-    A plan stitched onto a copy of the timeline in effect, kept until someone decides on it.
+    The engine core: the event loop (run), what every event goes through (handle_event) and
+    how a plan is computed (_compute_event_plan), the same in every mode.
+
+    A subclass says what its mode does differently, through these hooks:
+
+    - _event_received: what an event changes before it is looked at.
+    - _prepare_plan: what is done before each plan (operation rebuilds the pipeline).
+    - _plan: around the optimizer run (a multi-night run charges the plan given up).
+    - _proposes_plan / _propose: whether a plan waits for an operator to accept it.
+    - _plan_took_effect: after a plan takes effect (operation archives it).
+    - _night_ended: at the end of the night, whether the loop waits for the next one.
+    - _plan_failed: after a plan fails.
     """
 
-    proposal_id: str
-    timeline: NightlyTimeline
-    collected_ids: FrozenSet
-    sites: List[Site]
-    response: ProposedNightPlans
-
-
-class StaleProposalError(ValueError):
-    """The proposal decided on is no longer the one waiting: already decided, or replaced."""
-
-
-class EngineRT:
     def __init__(
         self,
         params: SchedulerParameters,
@@ -72,8 +83,6 @@ class EngineRT:
         build_params: Optional[BuildParameters] = None,
     ):
         """
-        Initializes the EngineRT with the given parameters.
-
         Args:
             params (SchedulerParameters): Parameters for the scheduler.
             scheduler_queue (SchedulerQueue): Queue for the scheduler.
@@ -89,9 +98,9 @@ class EngineRT:
                 event that triggered it. One writing to the Sight DB is used if not given.
             build_params (Optional[BuildParameters]): This engine's own build parameters, for a
                 one-off run. If not given, the server's shared ones (build_params_store) are read
-                at every plan, as the operation process does.
+                at every build, as the operation process does.
         """
-        _logger.debug("Initializing real-time engine...")
+        _logger.debug(f"Initializing {type(self).__name__}...")
         self.params = params
         self.scheduler_queue = scheduler_queue
         self.nightly_timeline_store = nightly_timeline_store
@@ -105,20 +114,16 @@ class EngineRT:
         self.event_history = event_history if event_history is not None else EventHistory()
         self.plan_status = plan_status if plan_status is not None else PlanStatusTracker()
         self.plan_archive = plan_archive if plan_archive is not None else PlanArchive()
-        # A plan computed while another one is in effect waits here for decide_plan.
-        self.proposal: Optional[PlanProposal] = None
         self._own_build_params = build_params
+        # The night of the pipeline this engine plans: the operation process always plans
+        # tonight's, night 0; a multi-night run moves it on (MultiNightEngine.start_night).
+        self.current_night = NightIndex(0)
 
     async def _build_params(self) -> BuildParameters:
         """The build parameters of the next plan: this engine's own, or the server's shared ones."""
         if self._own_build_params is not None:
             return self._own_build_params
         return await build_params_store.get()
-
-    @property
-    def profile(self) -> RealtimeProfile:
-        """How this process behaves: operation and simulation differ only through this."""
-        return realtime_profile(self.params.mode)
 
     def _refresh_default_night(self, build_params) -> None:
         """
@@ -247,13 +252,16 @@ class EngineRT:
         """
         Whether an event gets a new plan computed.
 
-        With ``profile.plan_only_on_request`` (operation, for now) only an operator asking for
-        one does: weather, ODB, resource, twilight and idle events are still received and
-        recorded, but leave the plan alone. Otherwise every event plans.
+        Every event inside a night of its site does, the evening twilight that starts it
+        included. One before the night only changes what the night starts with (a weather
+        change, say), and nothing is planned once the night is over (morning twilight, end of
+        night).
         """
-        if not self.profile.plan_only_on_request:
+        if isinstance(event, (MorningTwilightEvent, EndOfNightEvent)):
+            return False
+        if isinstance(event, EveningTwilightEvent) or event.time is None or self.scp is None:
             return True
-        return EngineRT.is_user_request(event)
+        return self._inside_night(event)
 
     @staticmethod
     def is_user_request(event: Event) -> bool:
@@ -262,11 +270,13 @@ class EngineRT:
 
     async def handle_event(self, event: Event):
         """
-        Record a received event and compute a new plan for it if it triggers one.
+        Every event goes through here, in every mode: apply what it changes, record it, and
+        compute a new plan if it triggers one.
 
         Returns:
             The new plans, or None when the event does not trigger a plan.
         """
+        await self._event_received(event)
         triggers_plan = self.triggers_plan(event)
         self.event_history.record(event, triggers_plan)
         if not triggers_plan:
@@ -277,25 +287,6 @@ class EngineRT:
     async def compute_event_plan(self, event: Event):
         """Compute a new plan for the given event, gated by the aggregator interlock."""
         return await self._run_gated(event, self._compute_event_plan)
-
-    async def plan_nights(self, event: Event):
-        """
-        Plan every night of ``params.night_indices`` for a one-off simulation run, gated by the
-        aggregator interlock like any other plan.
-
-        Each night is planned the way the operation process plans one (same Collector, Selector,
-        Optimizer and Ranker), then charged with time accounting as if it had been observed, so
-        the next night is planned from what is left: completed observations drop out, and
-        partly done ones carry on from their next atom. The Collector is built once, so the ODB
-        is read once for every night.
-
-        Nothing is published or proposed: the plans only go back to the caller.
-
-        Returns:
-            NewNightPlans: the plans of every night, with their summary.
-        """
-        self.event_history.record(event, True)
-        return await self._run_gated(event, self._compute_nights_plan)
 
     async def _run_gated(self, event: Event, compute):
         """
@@ -413,68 +404,46 @@ class EngineRT:
                     continue
                 visit.observation = original
 
-    def _charge_night(self, plans) -> None:
-        """
-        Time accounting for a whole night's plans, as if every visit had been observed, as the
-        batch Engine does at the end of each night: the Collector marks the atoms done, the
-        observations observed (or partly) and the time used by their programs, so the next
-        night's selection only sees what is left.
+    def _event_sites(self, event: Event) -> FrozenSet[Site]:
+        """The sites an event plans: its own, or every site for an event with none."""
+        if event.site is not None and event.site in self.params.sites:
+            return frozenset({event.site})
+        return frozenset(self.params.sites)
 
-        Args:
-            plans (Plans): one night's plans, already pointing at the Collector's observations.
-        """
+    def _inside_night(self, event: Event) -> bool:
+        """Whether the event happens after the start and before the end of the night, at one of its sites."""
         collector = self.scp.collector
-        for site in self.params.sites:
-            collector.time_accountant.set_current(site, plans.night_idx)
-            collector.time_accountant.clear_all_dirty()
-            collector.time_accounting(plans=plans, sites=frozenset({site}))
-
-    def _plan_and_charge_night(self, start_timeslot, night_idx: NightIndex):
-        """Plan one night as the operation process does, then charge it. Blocking: run it in a thread."""
-        plans = self.scp.run_rt(start_timeslot, night_idx=night_idx)
-        self._drop_pseudo_time_accounting(plans)
-        self._charge_night(plans)
-        return plans
-
-    async def _compute_nights_plan(self, event: Event):
-        """
-        Plan every night of ``params.night_indices`` in turn, each from what the previous ones
-        left (see plan_nights).
-
-        Args:
-            event (Event): what asked for the plans; every night starts as it says (time None:
-                the start of the night).
-        Returns:
-            NewNightPlans: the plans of every night, with their summary.
-        """
-        await self.build()
-        await self.clear_timelines_if_needed()
-        # The current conditions stand in for every night's: the weather service has no forecast.
-        await self.init_variant()
-        collector = self.scp.collector
-
-        for night_idx in sorted(self.params.night_indices):
-            start_timeslot = await self._compute_event_start_timeslot(event, night_idx)
-            plans = await asyncio.to_thread(self._plan_and_charge_night, start_timeslot, night_idx)
-            async with self.nightly_timeline_store.mutate() as nightly_timeline:
-                for site in self.params.sites:
-                    nightly_timeline.add(night_idx, site, start_timeslot[site][night_idx], event, plans.plans[site])
-                    nightly_timeline.calculate_time_losses(night_idx, site)
-            _logger.info(
-                f"Night {night_idx + 1} of {len(self.params.night_indices)} planned: "
-                + ", ".join(f"{site.name} {len(plans.plans[site].visits)} visits" for site in self.params.sites)
+        return any(
+            start < event.time < end
+            for start, end in (
+                collector.get_night_length(site, self.current_night) for site in self._event_sites(event)
             )
-
-        async with self.nightly_timeline_store.mutate() as nightly_timeline:
-            run_summary = StatCalculator.calculate_stitched_timeline_stats(
-                nightly_timeline, self.params.night_indices, self.params.sites, collector, self.scp.ranker
-            )
-            s_timelines = SNightTimelines.from_computed_stitched_timelines(nightly_timeline, collector.get_program)
-        response = NewNightPlans(
-            night_plans=s_timelines, plans_summary=SRunSummary.from_computed_run_summary(run_summary)
         )
-        self.plan_archive.record_plan(event, response, PlanStatus.IN_EFFECT)
-        return response
+
+    def _apply_event_conditions(self, event: Event) -> None:
+        """What an event changes in the pipeline's state: a weather change, its site's conditions."""
+        if self.scp is None:
+            return
+        if isinstance(event, WeatherChangeEvent) and event.site in self.params.sites:
+            self.scp.selector.update_site_variant(event.site, event.variant_change)
+
+    def _plan(
+        self,
+        start_timeslot,
+        ongoing,
+        night_idx: NightIndex,
+        sites: FrozenSet[Site],
+        group_kept: FrozenSet[ObservationID] = frozenset(),
+    ):
+        """
+        Plan a night from ``start_timeslot``. Blocking: run it in a thread.
+
+        Args:
+            sites (FrozenSet[Site]): the sites that follow the new plan.
+        """
+        plans = self.scp.run_rt(start_timeslot, ongoing, night_idx=night_idx, group_kept=group_kept)
+        self._drop_pseudo_time_accounting(plans)
+        return plans
 
     async def _compute_event_plan(self, event: Event):
         """
@@ -483,43 +452,32 @@ class EngineRT:
         Args:
             event (Event): The event to compute the plan for.
         Returns:
-            NewPlansRT: The new plan for the event.
+            NewNightPlans, or ProposedNightPlans if the plan waits for an operator's decision.
         """
-        # Get the timeslots associated with the sites with format
-        # {site: {0: current_timeslot}}
+        await self._prepare_plan(event)
 
-        await self.build()
-        await self.clear_timelines_if_needed()
-        # TODO: Specific logic for events
-        # In theory this should be a shared process for all events.
-        # Meaning the process of setup the SCP and run a schedule is independent from the type of event.
-        # sites_to_update = self.params.sites
-        # if 'Weather' in event.trigger_event:
-        #     self.scp.selector.update_site_variant(event.site, event.event.variant_change)
-        #     sites_to_update = [event.site]
-        await self.init_variant()
-
-        start_timeslot = await self._compute_event_start_timeslot(event)
+        sites = self._event_sites(event)
+        night_idx = self.current_night
+        start_timeslot = await self._compute_event_start_timeslot(event, night_idx)
 
         # Done as of their expected end, so the plan that starts then does not schedule them again.
         ongoing = {o.obs_id: o.busy_until for o in event.ongoing_observations.values()}
         # Only where the Night Monitor kept the rest of the group is all of it done: anywhere else
         # GreedyMax must still be able to plan what is left of it.
         group_kept = frozenset(o.obs_id for o in event.ongoing_observations.values() if o.group_end is not None)
-        plans = await asyncio.to_thread(self.scp.run_rt, start_timeslot, ongoing, group_kept=group_kept)
-        self._drop_pseudo_time_accounting(plans)
+        plans = await asyncio.to_thread(self._plan, start_timeslot, ongoing, night_idx, sites, group_kept)
 
         # The start timeslot section above already released the lock, so the Night Monitor
         # readers are only blocked while the timeline is actually being updated.
         async with self.nightly_timeline_store.mutate() as live_timeline:
-            # The night's first plan has nothing to be compared with, so it takes effect at
-            # once. Any later one is stitched onto a copy and only proposed: the plan in
-            # effect, the one the Night Monitor watches, changes when someone accepts it.
-            propose = self.nightly_timeline_store.plan_in_effect()
+            # A proposed plan is stitched onto a copy: the plan in effect, the one the Night
+            # Monitor watches, changes when someone accepts it.
+            propose = self._proposes_plan()
             nightly_timeline = self.nightly_timeline_store.copy_timeline() if propose else live_timeline
-            for site in self.params.sites:
-                nightly_timeline.add(plans.night_idx, site, start_timeslot[site][0], event, plans.plans[site])
-                nightly_timeline.calculate_time_losses(plans.night_idx, site)
+            # Only the event's sites follow the new plan; the others keep theirs.
+            for site in sorted(sites, key=lambda s: s.name):
+                nightly_timeline.add(night_idx, site, start_timeslot[site][night_idx], event, plans.plans[site])
+                nightly_timeline.calculate_time_losses(night_idx, site)
             # So the Night Monitor can tell an edit to an observation the plan passed over from a new one.
             collected_ids = frozenset(self.scp.collector.get_observation_ids())
             if not propose:
@@ -533,106 +491,92 @@ class EngineRT:
         s_plan_summary = SRunSummary.from_computed_run_summary(run_summary)
 
         if propose:
-            response = ProposedNightPlans(
-                proposal_id=uuid4().hex, night_plans=s_timelines, plans_summary=s_plan_summary
-            )
-            # A newer proposal replaces one still waiting.
-            replaced = self.proposal
-            self.proposal = PlanProposal(
-                proposal_id=response.proposal_id,
-                timeline=nightly_timeline,
-                collected_ids=collected_ids,
-                sites=list(self.params.sites),
-                response=response,
-            )
-            # Set together with the proposal, so a reloaded UI never gets one already decided.
-            pending_plan_responses[self.process_id] = response
-            self.plan_archive.record_plan(event, response, PlanStatus.PROPOSED, response.proposal_id)
-            if replaced is not None:
-                self.plan_archive.record_superseded(replaced.proposal_id)
-            return response
+            return self._propose(event, nightly_timeline, collected_ids, s_timelines, s_plan_summary)
 
-        self._expire_proposal()
         # Outside the mutate block on purpose: a listener reads the plan back, and the store's
         # lock is not reentrant.
         for site in self.params.sites:
             await self.nightly_timeline_store.plan_published(site)
 
         response = NewNightPlans(night_plans=s_timelines, plans_summary=s_plan_summary)
-        self.plan_archive.record_plan(event, response, PlanStatus.IN_EFFECT)
+        self._plan_took_effect(event, response)
         return response
+
+    async def _report_failure(self, error: Exception) -> None:
+        """An event, or its plan, failed: every subscriber is told, and the loop goes on."""
+        traceback.print_exception(error)
+        _logger.error(f"Error in scheduler process: {error}")
+        self._plan_failed()
+        await self._broadcast(NightPlansError(error=str(error)))
 
     async def _broadcast(self, response) -> None:
         for q in plan_response_subscribers.get(self.process_id, set()):
             await q.put(response)
 
-    def _drop_proposal(self) -> None:
-        self.proposal = None
-        pending_plan_responses.pop(self.process_id, None)
+    # Hooks: what a mode does differently.
 
-    def _expire_proposal(self) -> None:
-        """Drop the proposal waiting, if any, without a decision: the night ended or a plan failed."""
-        if self.proposal is not None:
-            self.plan_archive.record_expired(self.proposal.proposal_id)
-        self._drop_proposal()
+    @abstractmethod
+    async def _event_received(self, event: Event) -> None:
+        """What an event changes, before handle_event decides whether it plans."""
 
-    async def decide_plan(self, proposal_id: str, accept: bool, decided_by: str) -> PlanDecision:
+    @abstractmethod
+    async def _prepare_plan(self, event: Event) -> None:
+        """Get the pipeline ready for the event's plan."""
+
+    @abstractmethod
+    async def _night_ended(self, event: EndOfNightEvent) -> bool:
         """
-        Accept or discard the proposed plan for every UI.
+        The end of the night was handled.
 
-        Accepting puts the proposal's timeline in effect, so the Night Monitor watches it, the
-        next plan is stitched onto it and a reloaded UI gets it. Discarding keeps the plan in
-        effect as it was.
-
-        Raises:
-            StaleProposalError: the proposal is not the one waiting any more: someone else
-                decided on it, a newer plan replaced it, or the night ended.
+        Returns:
+            Whether the loop goes on to the next night (True) or returns (False).
         """
-        proposal = self.proposal
-        if proposal is None or proposal.proposal_id != proposal_id:
-            raise StaleProposalError(
-                "This plan is no longer waiting for a decision: it was already accepted or "
-                "discarded, or a newer plan replaced it."
-            )
-        # Taken before the first await, so a second decision on the same proposal fails.
-        self._drop_proposal()
 
-        if accept:
-            await self.nightly_timeline_store.replace(proposal.timeline, proposal.collected_ids)
-            last_plan_responses[self.process_id] = NewNightPlans(
-                night_plans=proposal.response.night_plans, plans_summary=proposal.response.plans_summary
-            )
-            for site in proposal.sites:
-                await self.nightly_timeline_store.plan_published(site)
+    def _proposes_plan(self) -> bool:
+        """Whether the plan being computed waits for an operator's decision. Never, by default."""
+        return False
 
-        _logger.info(f"Plan {proposal_id} {'accepted' if accept else 'discarded'} by {decided_by}.")
-        self.plan_archive.record_decision(proposal_id, accept, decided_by, datetime.now(UTC))
-        decision = PlanDecision(proposal_id=proposal_id, accepted=accept, decided_by=decided_by)
-        await self._broadcast(decision)
-        return decision
+    def _propose(
+        self,
+        event: Event,
+        timeline: NightlyTimeline,
+        collected_ids: FrozenSet,
+        s_timelines: SNightTimelines,
+        s_plan_summary: SRunSummary,
+    ) -> ProposedNightPlans:
+        """Keep a plan for an operator's decision. Only for an engine whose _proposes_plan says so."""
+        raise NotImplementedError(f'{type(self).__name__} does not propose plans.')
+
+    def _plan_took_effect(self, event: Event, response: NewNightPlans) -> None:
+        """A new plan is in effect and about to be sent."""
+
+    def _plan_failed(self) -> None:
+        """A plan failed: the error is sent to the subscribers next."""
 
     async def run(self):
         """
-        Run the EngineRT process throughout the set of nights.
+        Consume the events of the queue one at a time, in every mode: each goes through
+        handle_event, and a plan it gets is sent to every subscriber of this process at once.
+        At the end of the night it goes on to the next night or returns, as _night_ended says.
+        An event whose handling fails is reported to the subscribers, and the loop goes on;
+        an end of night that fails still ends the night, or the loop would wait for an event
+        that never comes.
         """
         try:
             # Run the event loop while still in the same night
             while True:
                 try:
                     # Wait for the next event
-                    event, plan = await self.scheduler_queue.consume_events(self.handle_event)
+                    try:
+                        event, plan = await self.scheduler_queue.consume_events(self.handle_event)
+                    except EventHandlingError as e:
+                        await self._report_failure(e)
+                        event, plan = e.event, None
                     _logger.debug(f"Received scheduler event: {event}")
 
                     # Check if we have reached the end of the night
                     if isinstance(event, EndOfNightEvent):
-                        # The night is over, so its timeline must not be served as the plan in
-                        # effect to whatever runs next.
-                        await self.nightly_timeline_store.reset()
-                        last_plan_responses.pop(self.process_id, None)
-                        self._expire_proposal()
-                        if self.profile.continue_after_night_end:
-                            # The NightTracker has already moved on to the next night, so keep
-                            # consuming its events instead of leaving it unplanned.
+                        if await self._night_ended(event):
                             _logger.info("Night end event received, waiting for the next night.")
                             continue
                         _logger.info("Night end event received, ending night scheduling loop.")
@@ -642,20 +586,18 @@ class EngineRT:
                     # Plan is already computed by the callback in consume_events.
                     # Kept before publishing, so a UI subscribing meanwhile gets it either way.
                     # A failed plan is not kept: the last good one is still the plan in effect.
-                    # A proposal is kept for new subscribers by _compute_event_plan.
+                    # A proposal is kept for new subscribers by _propose.
                     if not isinstance(plan, ProposedNightPlans):
                         last_plan_responses[self.process_id] = plan
                     await self._broadcast(plan)
 
                 except Exception as e:
-                    traceback.print_exc()
-                    _logger.error(f"Error in scheduler process: {e}")
-                    # The UIs drop a proposal on an error, so the server does too.
-                    self._expire_proposal()
-                    await self._broadcast(NightPlansError(error=str(e)))
+                    await self._report_failure(e)
 
         except asyncio.CancelledError:
             _logger.info("Scheduler process was cancelled.")
+            # Passed on, so whatever awaits the loop (a multi-night run) stops too.
+            raise
 
         except Exception as e:
             _logger.error(f"Error in scheduler process: {e}")

@@ -78,11 +78,11 @@ async def test_night_monitor_shutdown_cancels_night_tracker():
 
 
 async def _start_process_with_engine(process, engine_run_coro):
-    """Run SchedulerProcess.run() with NightMonitor/EngineRT mocked out, the
+    """Run SchedulerProcess.run() with NightMonitor/RealTimeEngine mocked out, the
     engine task backed by engine_run_coro."""
     with (
         patch('scheduler.orchestration.scheduler_process.NightMonitor') as mock_nm,
-        patch('scheduler.orchestration.scheduler_process.EngineRT') as mock_engine,
+        patch('scheduler.orchestration.scheduler_process.RealTimeEngine') as mock_engine,
     ):
         mock_nm.return_value.start = AsyncMock()
         mock_nm.return_value.shutdown = AsyncMock()

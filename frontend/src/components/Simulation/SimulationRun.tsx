@@ -22,6 +22,14 @@ import { ProgramSelectorDialog } from "../ControlPanel/ProgramSelectorDialog";
 import SummaryTable from "../SummaryTable/SummaryTable";
 import Results from "../Results/Results";
 import { RunSummary } from "../../types";
+import {
+  NO_WEATHER,
+  type WeatherChangeRow,
+  type WeatherSelection,
+  WeatherChangesDialog,
+  toWeatherChangeInputs,
+  usedChanges,
+} from "./WeatherChangesDialog";
 
 const { clientName, tab } = SIMULATION_BACKEND;
 
@@ -58,6 +66,9 @@ export function SimulationRunControls() {
   // shared with other browsers.
   const [deselected, setDeselected] = useState<Set<string>>(new Set());
   const [nights, setNights] = useState(1);
+  // The run's weather: read from CSVs and checked in the weather dialog.
+  const [weather, setWeather] = useState<WeatherSelection>(NO_WEATHER);
+  const [weatherRows, setWeatherRows] = useState<WeatherChangeRow[]>([]);
   // The server plans no more nights than the visibility range holds.
   const rangeNights =
     date?.from && date?.to ? differenceInCalendarDays(date.to, date.from) : 0;
@@ -113,7 +124,10 @@ export function SimulationRunControls() {
       setSimRunSummary({} as RunSummary);
     }
 
-    // The run sends exactly one result: its plans or a NightPlansError.
+    clearPlans();
+    // The run sends a plan as soon as each one is computed, night after night, each with the
+    // nights before it, then every night's plans, and ends. A NightPlansError is a plan that
+    // failed: the run goes on, as in operation, unless it is the last message.
     const run = client
       .subscribe({
         query: runScheduleSubscription,
@@ -129,6 +143,10 @@ export function SimulationRunControls() {
           numNightsToSchedule: nights,
           semesterVisibility: false,
           programs: selectedIds,
+          // Null: every night starts with the current weather.
+          weatherChanges: weather.source
+            ? toWeatherChangeInputs(usedChanges(weatherRows, weather.excluded))
+            : null,
         },
       })
       .subscribe({
@@ -139,23 +157,20 @@ export function SimulationRunControls() {
             setSimRunSummary(result.plansSummary);
           } else if (result?.__typename === "NightPlansError") {
             showRunError(result.error);
-            clearPlans();
           } else {
             showRunError(
               errors?.[0]?.message ??
                 "Unknown type, probably due to a mismatch between server and UI versions",
             );
-            clearPlans();
+            finish();
           }
-          finish();
         },
         error: (error) => {
           showRunError(error.message);
-          clearPlans();
           finish();
         },
-        // Closed without a result: the server went away mid-run.
-        complete: () => setSimRunLoading(false),
+        // Every night is simulated, or the run failed.
+        complete: finish,
       });
     currentRun = run;
   }
@@ -178,6 +193,15 @@ export function SimulationRunControls() {
         full={true}
         loading={programsLoading}
         onOpen={() => refetch()}
+      />
+      <WeatherChangesDialog
+        startTime={date?.from ? toUtcIsoString(date.from) : null}
+        nights={nights}
+        clientName={clientName}
+        selection={weather}
+        setSelection={setWeather}
+        onRows={setWeatherRows}
+        full={true}
       />
       <RunButton
         loadingPlan={simRunLoading}

@@ -3,6 +3,8 @@
 
 from .engine import Engine
 from .engineRT import EngineRT
+from .multi_night_engine import MultiNightEngine
+from .realtime_engine import RealTimeEngine
 from .params import SchedulerParameters
 
-__all__ = ['Engine', 'EngineRT', 'SchedulerParameters']
+__all__ = ['Engine', 'EngineRT', 'MultiNightEngine', 'RealTimeEngine', 'SchedulerParameters']

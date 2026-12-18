@@ -3,7 +3,7 @@
 import asyncio
 from dataclasses import dataclass, field
 from inspect import isclass
-from typing import ClassVar, Dict, FrozenSet, Iterable, List, Optional, Tuple, Type, final
+from typing import Callable, ClassVar, Dict, FrozenSet, Iterable, List, Optional, Tuple, Type, final
 from datetime import datetime, timedelta, timezone
 
 import astropy.units as u
@@ -778,6 +778,44 @@ class Collector(SchedulerComponent):
 
         # This should never happen: cannot find observation in program.
         raise RuntimeError(f'Could not find observation {obs.id.id} in program {program.id.id}.')
+
+    def accounting_snapshot(self, plans: Plans, site: Site) -> Callable[[], None]:
+        """
+        Save what time_accounting(plans, {site}) can change, to undo it: the function returned
+        puts it back as it is now.
+
+        That is, for every observation in a group the site's plan visits: its status and the
+        time accounting fields of its atoms, and its time accountant records for the plans'
+        night; the number observed of each of those groups; and each visit's completion.
+        Keep this in step with time_accounting.
+        """
+        visits = [visit for plan in plans if plan.site == site for visit in plan.visits]
+        groups = {}
+        for visit in visits:
+            group = self._get_group(self.get_observation(visit.observation.id))
+            groups[group.unique_id] = group
+        observations = {obs.id: obs for group in groups.values() for obs in group.observations()}
+
+        saved_visits = [(visit, visit.completion) for visit in visits]
+        saved_groups = [(group, group.number_observed) for group in groups.values()]
+        saved_observations = [
+            (obs, obs.status, [dict(vars(atom)) for atom in obs.sequence]) for obs in observations.values()
+        ]
+        saved_records = self.time_accountant.snapshot_records(site, plans.night_idx, observations)
+
+        def restore() -> None:
+            for visit, completion in saved_visits:
+                visit.completion = completion
+            for group, number_observed in saved_groups:
+                group.number_observed = number_observed
+            for obs, status, atom_values in saved_observations:
+                obs.status = status
+                for atom, values in zip(obs.sequence, atom_values):
+                    for name, value in values.items():
+                        setattr(atom, name, value)
+            self.time_accountant.restore_records(site, plans.night_idx, saved_records)
+
+        return restore
 
     def time_accounting(
         self,

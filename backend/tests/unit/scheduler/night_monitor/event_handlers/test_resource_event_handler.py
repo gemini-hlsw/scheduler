@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, patch, MagicMock
 
 import pytest
 
-from scheduler.core.events.queue.scheduler_queue_client import SchedulerQueue
+from scheduler.core.events.queue.scheduler_queue_client import RealTimeSchedulerQueue, SchedulerQueue
 from scheduler.night_monitor.event_handlers.resource_event_handler import (
     MockResourceEvent,
     PDRQueue,
@@ -95,7 +95,7 @@ class TestResourceEventHandler:
 
     @pytest.fixture
     def handler(self):
-        return ResourceEventHandler(scheduler_queue=SchedulerQueue())
+        return ResourceEventHandler(scheduler_queue=RealTimeSchedulerQueue())
 
     @pytest.fixture
     def schedule_queue(self):
