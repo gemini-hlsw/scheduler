@@ -9,7 +9,7 @@ from typing import Awaitable, Callable, NamedTuple, Optional
 import numpy as np
 from astropy.time import Time
 from lucupy import sky
-from lucupy.minimodel import ALL_SITES, ObservationClass
+from lucupy.minimodel import ALL_SITES, ObservationClass, TimingWindow
 from lucupy.minimodel.semester import Semester
 from lucupy.types import ZeroTime
 from gpp_client.rest.models import VisibilityChanges
@@ -22,6 +22,8 @@ from gpp_client.generated.input_types import (
     WhereOrderTargetId,
     WhereTarget,
 )
+from sqlalchemy import Date, String, bindparam, text
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from scheduler.config import config
@@ -55,6 +57,7 @@ __all__ = [
     "resolve_schedulable_observation_labels",
     "resolve_target_names",
     "LabelResolution",
+    "update_observation_registry",
 ]
 
 # Heartbeat callback: an async fn the runner passes so it can refresh its
@@ -200,6 +203,29 @@ def program_window(program_start: datetime, program_end: datetime) -> tuple[date
     return program_start.date(), program_end.date()
 
 
+def observation_window(program_start: datetime, program_end: datetime, timing_windows) -> tuple[date, date]:
+    """The night range an observation needs: its program's window, extended to the end of its
+    last timing window when that runs past the program's end.
+
+    A timing window can outlast the program's active period, and the observation can still be
+    observed in it, so its visibility is computed (and kept by the retention job) through it.
+    An open-ended window (no end in the ODB) carries lucupy's INFINITE_DURATION, about three
+    years: it still stops at the program's end, or every such observation would get years of rows.
+    """
+    start, end = program_window(program_start, program_end)
+    last_end = max(
+        (
+            tw.end
+            for tw in timing_windows or []
+            if tw.end is not None and tw.end - tw.start < TimingWindow.INFINITE_DURATION
+        ),
+        default=None,
+    )
+    if last_end is not None and last_end.date() > end:
+        end = last_end.date()
+    return start, end
+
+
 async def _collect_requests(program_ids: list[str], guard: MemoryGuard):
     """Parse the available GPP programs into sidereal targets + obs requests.
 
@@ -254,22 +280,23 @@ async def _collect_requests(program_ids: list[str], guard: MemoryGuard):
 
                 targets_by_name.setdefault(payload.name, payload)
                 labels_by_internal_id[str(obs.internal_id)] = obs.id.id
-                windows[obs.id.id] = program_window(program.start, program.end)
+                constraints = stage2_constraints(
+                    obs,
+                    has_resources=True,
+                    can_schedule=True,
+                    # Open-ended timing windows are clipped to the program's
+                    # own end, not to a calendar semester.
+                    range_end=program.end,
+                    program_start=program.start,
+                    program_end=program.end,
+                )
+                windows[obs.id.id] = observation_window(program.start, program.end, constraints.timing_windows)
                 requests.append(
                     ObservationRequest(
                         observation_id=obs.id.id,
                         target_name=str(base.name),
                         site_id=obs.site.name,
-                        constraints=stage2_constraints(
-                            obs,
-                            has_resources=True,
-                            can_schedule=True,
-                            # Open-ended timing windows are clipped to the program's
-                            # own end, not to a calendar semester.
-                            range_end=program.end,
-                            program_start=program.start,
-                            program_end=program.end,
-                        ),
+                        constraints=constraints,
                     )
                 )
         except Exception as exc:
@@ -281,8 +308,70 @@ async def _collect_requests(program_ids: list[str], guard: MemoryGuard):
     counts = {
         "skipped_no_target": skipped_no_target,
         # "skipped_nonsidereal": skipped_nonsidereal,
+        "bad_programs": bad_programs,
     }
     return targets_by_name, requests, windows, labels_by_internal_id, counts
+
+
+async def update_observation_registry(
+    session: AsyncSession,
+    requests: list[ObservationRequest],
+    windows: dict[str, tuple[date, date]],
+    bad_programs: int,
+    now: datetime,
+) -> dict:
+    """Record in ``sight_observations`` which observations are in this run's program dump.
+
+    Each row also keeps the observation's target name and the last night of its program
+    (``windows``, unclipped), which the retention job's target rule reads.
+
+    The dump holds only READY / ONGOING observations, so one that drops out of it after it ran
+    was completed; the retention job deletes its visibility a few days later. Observations in
+    the dump get ``last_seen_at = now`` and lose any ``gone_since`` / ``retired_at`` (back to
+    READY). Those missing get ``gone_since = now``, but only when the dump is whole: a program
+    that failed to parse, or an empty dump, would make its observations look gone. Caller commits.
+    """
+    target_by_observation = {request.observation_id: request.target_name for request in requests}
+    observation_ids = sorted(target_by_observation)
+    if observation_ids:
+        await session.execute(
+            text(
+                """
+                INSERT INTO sight_observations (observation_id, target_name, window_end, last_seen_at)
+                SELECT obs.id, obs.target_name, obs.window_end, :now
+                FROM unnest(:ids, :target_names, :window_ends) AS obs(id, target_name, window_end)
+                ON CONFLICT (observation_id) DO UPDATE
+                    SET target_name = excluded.target_name,
+                        window_end = excluded.window_end,
+                        last_seen_at = excluded.last_seen_at,
+                        gone_since = NULL,
+                        retired_at = NULL
+                """
+            ).bindparams(
+                bindparam("ids", type_=ARRAY(String)),
+                bindparam("target_names", type_=ARRAY(String)),
+                bindparam("window_ends", type_=ARRAY(Date)),
+            ),
+            {
+                "ids": observation_ids,
+                "target_names": [target_by_observation[obs_id] for obs_id in observation_ids],
+                "window_ends": [windows[obs_id][1] if obs_id in windows else None for obs_id in observation_ids],
+                "now": now,
+            },
+        )
+    if not observation_ids or bad_programs:
+        _logger.warning(
+            f"Program dump incomplete ({len(observation_ids)} observations, {bad_programs} unparseable "
+            f"programs); not marking missing observations as gone this run."
+        )
+        return {"registry_seen": len(observation_ids), "registry_gone": 0}
+    result = await session.execute(
+        text("UPDATE sight_observations SET gone_since = :now WHERE gone_since IS NULL AND last_seen_at < :now"),
+        {"now": now},
+    )
+    gone = result.rowcount or 0
+    _logger.info(f"Observation registry: {len(observation_ids)} in the dump, {gone} newly gone.")
+    return {"registry_seen": len(observation_ids), "registry_gone": gone}
 
 
 async def _load_changes(
@@ -689,6 +778,11 @@ async def run_aggregation(
     parsed_mb = guard.check(f"parsing {len(program_ids)} programs")
     parse_elapsed = parse.elapsed
 
+    # Right after parsing, so a run that fails later still records the dump, and before the
+    # windows below are clipped: the registry keeps each program's real end, past or not.
+    registry_counts = await update_observation_registry(session, requests, windows, counts["bad_programs"], now)
+    await session.commit()
+
     # Nothing reads nights before today, so start every window at today instead of the program's start
     windows = {obs_id: (max(start, today), end) for obs_id, (start, end) in windows.items() if end >= today}
     start_date = min((w[0] for w in windows.values()), default=today)
@@ -838,4 +932,5 @@ async def run_aggregation(
         "watermark_since": watermark_since.isoformat(),
         **change_counts,
         **counts,
+        **registry_counts,
     }
