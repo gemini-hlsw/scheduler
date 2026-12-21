@@ -95,6 +95,9 @@ def to_json(value: Any, serialize: Optional[Callable[[Any], Any]] = None) -> Any
         return [to_json(item, serialize) for item in value]
     if serialize is not None:
         return to_json(serialize(value))
+    # Before the Strawberry check: Strawberry enums carry a definition too, but one with no fields.
+    if isinstance(value, Enum):
+        return value.name
     definition = getattr(type(value), '__strawberry_definition__', None)
     if definition is not None:
         return {
@@ -105,8 +108,6 @@ def to_json(value: Any, serialize: Optional[Callable[[Any], Any]] = None) -> Any
         }
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return {_to_camel_case(field.name): to_json(getattr(value, field.name)) for field in dataclasses.fields(value)}
-    if isinstance(value, Enum):
-        return value.name
     if isinstance(value, (datetime, date)):
         return value.isoformat()
     if isinstance(value, dict):
