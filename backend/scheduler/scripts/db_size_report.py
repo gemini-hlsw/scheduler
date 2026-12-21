@@ -17,6 +17,7 @@ On Heroku:
 import asyncio
 import os
 import sys
+from urllib.parse import urlsplit
 
 import asyncpg
 
@@ -86,7 +87,10 @@ async def main() -> None:
     url = database_url()
     # Heroku Postgres (*.amazonaws.com) rejects non-SSL logins; same rule as
     # sight/database/connection.py. Local containers skip SSL.
-    ssl = "require" if "amazonaws.com" in url else None
+    # Match on the parsed hostname, not the raw URL, so a password or path that
+    # happens to contain "amazonaws.com" can't change the SSL decision.
+    host = urlsplit(url).hostname or ""
+    ssl = "require" if host == "amazonaws.com" or host.endswith(".amazonaws.com") else None
     conn = await asyncpg.connect(url, ssl=ssl)
     try:
         db_total = await conn.fetchval("SELECT pg_database_size(current_database())")
