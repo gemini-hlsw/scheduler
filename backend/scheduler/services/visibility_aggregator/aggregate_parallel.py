@@ -46,6 +46,7 @@ from scheduler.services.visibility_aggregator.aggregator import (
     _load_changes,
     progress_eta_seconds,
     target_windows,
+    update_observation_registry,
 )
 from scheduler.services.visibility_aggregator.coordination import set_change_watermark
 from scheduler.services.visibility_aggregator.memory_guard import MemoryGuard
@@ -549,6 +550,13 @@ async def _prepare(args: argparse.Namespace) -> Optional[tuple[Plan, datetime]]:
             f"{len(payloads)} targets, {len(requests)} observations "
             f"({counts['skipped_no_target']} without a usable base target)."
         )
+
+        if not args.dry_run:
+            # As the hourly runner does: record which observations are still in the dump.
+            async with session_scope() as session:
+                await update_observation_registry(
+                    session, requests, windows, counts["bad_programs"], datetime.now(timezone.utc)
+                )
 
         if changes is not None:
             # Invalidate what changed since the bookmark, so the fill recomputes it.
