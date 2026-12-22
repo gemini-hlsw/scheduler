@@ -82,7 +82,7 @@ def _value(
         reference=SimpleNamespace(label=label),
         workflow=SimpleNamespace(value=SimpleNamespace(state=state)),
         constraint_set=constraint_set if constraint_set is not None else _constraint_set(),
-        scheduling_constraints=SimpleNamespace(timing_windows=[]),
+        scheduling_constraints=SimpleNamespace(too_activation='NONE', timing_windows=[]),
         target_environment=SimpleNamespace(
             first_science_target=lambda include_deleted=False: target,
             asterism=[],
