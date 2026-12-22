@@ -1,4 +1,5 @@
-import { Field, FieldLabel } from "@/components/ui/field";
+import { Field } from "@/components/ui/field";
+import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
@@ -12,15 +13,15 @@ export function NightsNumber({
   setNights: (nights: number) => void;
 }) {
   return (
-    <Field orientation={"horizontal"} className="w-fit">
-      <FieldLabel
-        className={cn("text-nowrap", vertical ? "w-32" : "w-fit")}
+    <Field orientation={"horizontal"} className={cn(vertical ? "" : "w-fit")}>
+      <Label
+        className={cn("text-nowrap", vertical ? "w-36 shrink-0" : "w-fit")}
         htmlFor="nights"
       >
         Nights
-      </FieldLabel>
+      </Label>
       <Input
-        className={cn(vertical ? "w-1/2" : "w-20")}
+        className={cn(vertical ? "grow" : "w-20")}
         id="nights"
         onChange={(e) => setNights(parseFloat(e.target.value) || 0)}
         value={nights}
