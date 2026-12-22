@@ -43,6 +43,7 @@ input CreateNewScheduleInput {
   airPower: Float = 0
   programs: [String!] = null
   ranker: RankerName = null
+  weatherChanges: [SimWeatherChangeInput!] = null
 }
 
 """Date (isoformat)"""
@@ -200,6 +201,7 @@ type Query {
   version: Version!
   scheduleV2: String!
   onDemandSchedule: String!
+  simulationWeatherChanges(startTime: String!, numNights: Int!, gnCsv: String = null, gsCsv: String = null, alignToRun: Boolean! = false, changes: [SimWeatherChangeInput!] = null): [SimWeatherChange!]!
   planStatus: PlanStatusResponse!
   operationNight: [SiteNight!]!
   availablePrograms(nightDate: Date = null): [AvailableProgram!]!
@@ -340,6 +342,37 @@ enum SchedulerModes {
   OPERATION
   SIMULATION
   VALIDATION
+}
+
+type SimWeatherChange {
+  site: Site!
+  time: DateTime!
+  localNight: Date
+  iq: Float!
+  cc: Float!
+  wv: Float!
+  windDirection: Float!
+  windSpeed: Float!
+  kind: SimWeatherChangeKind!
+  nightIndex: Int
+  note: String!
+}
+
+input SimWeatherChangeInput {
+  site: Site!
+  time: DateTime!
+  iq: Float!
+  cc: Float!
+  wv: Float = null
+  windDirection: Float! = 0
+  windSpeed: Float! = 0
+}
+
+"""What a simulation run does with a weather change."""
+enum SimWeatherChangeKind {
+  START_OF_NIGHT
+  NEW_PLAN
+  IGNORED
 }
 
 enum Site {
