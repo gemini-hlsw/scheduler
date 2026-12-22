@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { Check, X } from "lucide-react";
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { TableCell, TableRow } from "@/components/ui/table";
+import { DateTimePicker } from "@/components/ui/DateTimePicker";
+import { OptionSelect } from "@/components/ui/OptionSelect";
 import type { SimWeatherChangeInput, Site } from "@/gql/graphql";
 import { condition, localTime } from "./weatherFormat";
 
@@ -13,22 +14,36 @@ const IQ_VALUES = [0.2, 0.7, 0.85, 1];
 const CC_VALUES = [0.5, 0.7, 0.8, 1];
 const WV_VALUES = [0.2, 0.5, 0.8, 1];
 
-const selectClass = cn(
-  "h-9 rounded-md border border-input bg-transparent px-2 text-sm shadow-xs",
-  "dark:bg-input/30 outline-none focus-visible:border-ring",
-  "focus-visible:ring-ring/50 focus-visible:ring-[3px]",
-);
+const SITE_OPTIONS: { label: string; value: Site }[] = [
+  { label: "GN", value: "GN" },
+  { label: "GS", value: "GS" },
+];
 
-/** A time as a datetime-local input shows it, read as UTC. */
-const toInputTime = (time: string) => new Date(time).toISOString().slice(0, 16);
+// The time picker edits a Date's local (browser) fields: they hold the UTC
+// time, whatever the browser's time zone.
+const toUtcWallClock = (time: string) => {
+  const d = new Date(time);
+  return new Date(
+    d.getUTCFullYear(),
+    d.getUTCMonth(),
+    d.getUTCDate(),
+    d.getUTCHours(),
+    d.getUTCMinutes(),
+  );
+};
 
-/** A datetime-local input's value, read as UTC; null if it is not a time. */
-function fromInputTime(value: string): string | null {
-  const time = new Date(`${value}:00Z`);
-  return Number.isNaN(time.getTime())
-    ? null
-    : time.toISOString().replace(".000Z", "Z");
-}
+const fromUtcWallClock = (d: Date) =>
+  new Date(
+    Date.UTC(
+      d.getFullYear(),
+      d.getMonth(),
+      d.getDate(),
+      d.getHours(),
+      d.getMinutes(),
+    ),
+  )
+    .toISOString()
+    .replace(".000Z", "Z");
 
 function ConditionSelect({
   prefix,
@@ -42,22 +57,18 @@ function ConditionSelect({
   onChange: (value: number) => void;
 }) {
   // A value read from a file need not be one of the usual ones.
-  const options = values.includes(value)
-    ? values
-    : [...values, value].sort((a, b) => a - b);
+  const options = (
+    values.includes(value) ? values : [...values, value].sort((a, b) => a - b)
+  ).map((v) => ({ label: condition(prefix, v), value: v }));
   return (
-    <select
+    <OptionSelect
       aria-label={prefix}
-      className={selectClass}
+      className="w-28"
+      options={options}
       value={value}
-      onChange={(e) => onChange(Number(e.target.value))}
-    >
-      {options.map((v) => (
-        <option key={v} value={v}>
-          {condition(prefix, v)}
-        </option>
-      ))}
-    </select>
+      onChange={onChange}
+      placeholder={prefix}
+    />
   );
 }
 
@@ -65,7 +76,7 @@ function ConditionSelect({
  * A row of the weather table being added or changed: the site, the UTC time
  * and the conditions from then on. What the run does with it is known once it
  * is saved. onSave answers an error, or null once the change is saved. Enter
- * saves; Escape, handled by the dialog, cancels.
+ * in a wind field saves; Escape, handled by the dialog, cancels.
  */
 export function WeatherChangeEditor({
   initial,
@@ -77,7 +88,7 @@ export function WeatherChangeEditor({
   onCancel: () => void;
 }) {
   const [site, setSite] = useState<Site>(initial.site);
-  const [time, setTime] = useState(toInputTime(initial.time));
+  const [time, setTime] = useState(toUtcWallClock(initial.time));
   const [iq, setIq] = useState(initial.iq);
   const [cc, setCc] = useState(initial.cc);
   const [wv, setWv] = useState(initial.wv ?? 1);
@@ -87,7 +98,7 @@ export function WeatherChangeEditor({
   );
   const [error, setError] = useState<string | null>(null);
 
-  const utc = fromInputTime(time);
+  const utc = fromUtcWallClock(time);
   const speed = Number(windSpeed);
   const direction = Number(windDirection);
   const speedValid = windSpeed !== "" && Number.isFinite(speed) && speed >= 0;
@@ -96,10 +107,10 @@ export function WeatherChangeEditor({
     Number.isFinite(direction) &&
     direction >= 0 &&
     direction < 360;
-  const valid = utc !== null && speedValid && directionValid;
+  const valid = speedValid && directionValid;
 
   function save() {
-    if (utc === null || !valid) return;
+    if (!valid) return;
     setError(
       onSave({
         site,
@@ -117,36 +128,29 @@ export function WeatherChangeEditor({
     <TableRow
       className="bg-muted/50"
       onKeyDown={(e) => {
-        // Enter in a field saves; on a button it presses the button.
-        if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) {
+        // Elsewhere Enter picks a menu item, sets the time or presses a button.
+        const target = e.target as HTMLElement;
+        if (e.key === "Enter" && target.getAttribute("type") === "number") {
           save();
         }
       }}
     >
       <TableCell />
       <TableCell>
-        <select
+        <OptionSelect
           aria-label="Site"
-          className={selectClass}
+          className="w-24"
+          options={SITE_OPTIONS}
           value={site}
-          onChange={(e) => setSite(e.target.value as Site)}
-        >
-          <option value="GN">GN</option>
-          <option value="GS">GS</option>
-        </select>
+          onChange={setSite}
+          placeholder="Site"
+        />
       </TableCell>
       <TableCell className="text-muted-foreground">
-        {utc ? localTime(utc, site) : "-"}
+        {localTime(utc, site)}
       </TableCell>
       <TableCell>
-        <Input
-          aria-label="UTC time"
-          type="datetime-local"
-          className="w-48"
-          value={time}
-          onChange={(e) => setTime(e.target.value)}
-          aria-invalid={utc === null}
-        />
+        <DateTimePicker date={time} setDate={setTime} />
       </TableCell>
       <TableCell>-</TableCell>
       <TableCell>

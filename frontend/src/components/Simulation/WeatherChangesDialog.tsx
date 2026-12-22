@@ -328,11 +328,22 @@ export function WeatherChangesDialog({
       </DialogTrigger>
       <DialogContent
         className="sm:max-w-11/12 max-h-5/6 overflow-y-auto"
+        // The row editor's menus are portaled out of the dialog: a click in
+        // one is not a click outside it.
+        onInteractOutside={(e) => {
+          const target = e.target as Element | null;
+          if (target?.closest("[data-slot=combobox-content]")) {
+            e.preventDefault();
+          }
+        }}
         onEscapeKeyDown={(e) => {
-          // Escape while a row is edited ends the editing, not the dialog.
+          // Escape while a row is edited ends the editing, not the dialog;
+          // with one of its menus open, it only closes the menu.
           if (editing === null) return;
           e.preventDefault();
-          setEditing(null);
+          if (!document.querySelector("[data-slot=combobox-content]")) {
+            setEditing(null);
+          }
         }}
       >
         <DialogTitle className="text-center">Simulation Weather</DialogTitle>
