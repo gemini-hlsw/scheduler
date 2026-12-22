@@ -10,23 +10,11 @@ import {
   FieldLegend,
   FieldSet,
 } from "@/components/ui/field";
-import {
-  Combobox,
-  ComboboxContent,
-  ComboboxEmpty,
-  ComboboxInput,
-  ComboboxItem,
-  ComboboxList,
-} from "@/components/ui/combobox";
+import { OptionSelect, type OptionType } from "@/components/ui/OptionSelect";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { FaCloudSun } from "react-icons/fa";
 import { iqToPercentile } from "./imageQuality";
-
-interface OptionType<T = number> {
-  label: string;
-  value: T;
-}
 
 // Values are percentiles, as the weather service expects.
 const CC_OPTIONS: OptionType[] = [
@@ -50,48 +38,6 @@ const SITE_OPTIONS: OptionType<string>[] = [
   { label: "GN", value: "GN" },
   { label: "GS", value: "GS" },
 ];
-
-function OptionSelect<T>({
-  options,
-  value,
-  onChange,
-  placeholder,
-  className,
-  disabled = false,
-}: {
-  options: OptionType<T>[];
-  value: T | undefined;
-  onChange: (value: T) => void;
-  placeholder: string;
-  className?: string;
-  disabled?: boolean;
-}) {
-  return (
-    <Combobox
-      disabled={disabled}
-      items={options}
-      itemToStringValue={(item: OptionType<T>) => item.label}
-      onValueChange={(e) => e && onChange(e.value)}
-    >
-      <ComboboxInput
-        className={className}
-        disabled={disabled}
-        placeholder={placeholder}
-        value={options.find((i) => i.value === value)?.label ?? ""}
-      />
-      <ComboboxContent>
-        <ComboboxEmpty>No items found.</ComboboxEmpty>
-        <ComboboxList>
-          {(item: OptionType<T>) => (
-            <ComboboxItem key={item.label} value={item}>
-              {item.label}
-            </ComboboxItem>
-          )}
-        </ComboboxList>
-      </ComboboxContent>
-    </Combobox>
-  );
-}
 
 /** A condition menu with the percentile of the selected option next to it. */
 function PercentSelect({
