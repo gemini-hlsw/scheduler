@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@apollo/client";
 import { FaCloudSun } from "react-icons/fa";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import { ImSpinner9 } from "react-icons/im";
 import { cn } from "@/lib/utils";
 import {
@@ -28,15 +29,18 @@ import type {
   SimulationWeatherChangesQuery,
 } from "@/gql/graphql";
 import { simulationWeatherChangesQuery } from "./query";
+import { WeatherChangeEditor } from "./WeatherChangeEditor";
+import { condition, localTime, utcTime } from "./weatherFormat";
 
 export type WeatherChangeRow =
   SimulationWeatherChangesQuery["simulationWeatherChanges"][number];
 
-// Where the weather changes are read: the server's simulation files, or CSVs
-// the user picked. Kept as text, so the preview follows the run's dates.
+// Where the weather changes come from, always the user: CSVs they picked, kept
+// as text so the preview follows the run's dates; or the table as they edited
+// it, the changes themselves. The server's own weather files are not used.
 export type WeatherSource =
-  | { kind: "server" }
-  | { kind: "upload"; gnCsv?: string; gsCsv?: string };
+  | { kind: "upload"; gnCsv?: string; gsCsv?: string }
+  | { kind: "edited"; changes: SimWeatherChangeInput[] };
 
 export interface WeatherSelection {
   source: WeatherSource | null;
@@ -45,18 +49,18 @@ export interface WeatherSelection {
   excluded: Set<string>;
 }
 
+// The editing state of a row being added.
+const NEW_ROW = "new";
+
 export const NO_WEATHER: WeatherSelection = {
   source: null,
   alignToRun: false,
   excluded: new Set(),
 };
 
-const SITE_TIMEZONE: Record<string, string> = {
-  GN: "Pacific/Honolulu",
-  GS: "America/Santiago",
-};
-
-export const rowKey = (row: WeatherChangeRow) => `${row.site}|${row.time}`;
+// A change is its site and time: the server and the editor write times apart.
+export const rowKey = (row: { site: string; time: string }) =>
+  `${row.site}|${Date.parse(row.time)}`;
 
 /**
  * A change before a night: the one that starts it, or one a later change
@@ -130,27 +134,6 @@ export function toWeatherChangeInputs(
   }));
 }
 
-// 0.7 -> IQ70, 1.0 -> IQAny
-const condition = (prefix: string, value: number) =>
-  value >= 1 ? `${prefix}Any` : `${prefix}${Math.round(value * 100)}`;
-
-function localTime(time: string, site: string) {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: SITE_TIMEZONE[site] ?? "UTC",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  })
-    .format(new Date(time))
-    .replace(",", "");
-}
-
-const utcTime = (time: string) =>
-  new Date(time).toISOString().slice(0, 16).replace("T", " ");
-
 const KIND_LABEL: Record<string, string> = {
   START_OF_NIGHT: "Starts the night",
   NEW_PLAN: "New plan",
@@ -174,9 +157,11 @@ function KindBadge({ kind }: { kind: string }) {
 }
 
 /**
- * Loads the weather changes of a simulation run from weather CSVs (the
- * server's simulation files, or the user's), shows what the run will do with
- * each one, and lets the user leave some out. A change at a night's start sets
+ * Loads the weather changes of a simulation run from the user's weather CSVs,
+ * or from none, shows what the run will do with
+ * each one, and lets the user leave some out, add some or change them. The
+ * first edit turns the table into the changes themselves: the files are no
+ * longer read, nor aligned to the run. A change at a night's start sets
  * the conditions the night starts with; each one during a night is a weather
  * change event and a new plan for its site. Nights with none use the current
  * weather.
@@ -202,26 +187,35 @@ export function WeatherChangesDialog({
 }) {
   const { source, alignToRun, excluded } = selection;
   const [readError, setReadError] = useState<string | null>(null);
+  // The row being changed, by rowKey, or NEW_ROW for one being added.
+  const [editing, setEditing] = useState<string | null>(null);
+  const edited = source?.kind === "edited" ? source.changes : null;
 
-  const { data, loading, error } = useQuery(simulationWeatherChangesQuery, {
-    skip: !source || !startTime || nights < 1,
-    variables: {
-      startTime: startTime ?? "",
-      numNights: nights,
-      useServerFiles: source?.kind === "server",
-      gnCsv: source?.kind === "upload" ? (source.gnCsv ?? null) : null,
-      gsCsv: source?.kind === "upload" ? (source.gsCsv ?? null) : null,
-      alignToRun,
+  const { data, previousData, loading, error } = useQuery(
+    simulationWeatherChangesQuery,
+    {
+      skip: !source || !startTime || nights < 1 || edited?.length === 0,
+      variables: {
+        startTime: startTime ?? "",
+        numNights: nights,
+        gnCsv: source?.kind === "upload" ? (source.gnCsv ?? null) : null,
+        gsCsv: source?.kind === "upload" ? (source.gsCsv ?? null) : null,
+        alignToRun,
+        changes: edited,
+      },
+      fetchPolicy: "no-cache",
+      context: { clientName },
+      onCompleted: (result) => onRows(result.simulationWeatherChanges),
+      onError: () => onRows([]),
     },
-    fetchPolicy: "no-cache",
-    context: { clientName },
-    onCompleted: (result) => onRows(result.simulationWeatherChanges),
-    onError: () => onRows([]),
-  });
-  const rows = effectiveRows(
-    source ? (data?.simulationWeatherChanges ?? []) : [],
-    excluded,
   );
+  // While an edit is classified, the table keeps the rows before it.
+  const result = data ?? (edited ? previousData : undefined);
+  const serverRows =
+    !source || edited?.length === 0
+      ? []
+      : (result?.simulationWeatherChanges ?? []);
+  const rows = effectiveRows(serverRows, excluded);
   const used = usedChanges(rows, excluded);
   const starts = used.filter((r) => r.kind === "START_OF_NIGHT").length;
   const newPlans = used.length - starts;
@@ -245,8 +239,65 @@ export function WeatherChangesDialog({
           },
           excluded: new Set(),
         });
+        setEditing(null);
       })
       .catch((e) => setReadError(`${site} file could not be read: ${e}`));
+  }
+
+  // The changes as the table holds them: the files' ones until the first edit.
+  const currentChanges = edited ?? toWeatherChangeInputs(serverRows);
+
+  function setChanges(changes: SimWeatherChangeInput[], next: Set<string>) {
+    update({ source: { kind: "edited", changes }, excluded: next });
+    // No query is run for none.
+    if (changes.length === 0) onRows([]);
+  }
+
+  /** Adds a change, or puts it in place of the one at `replacing`. */
+  function saveChange(
+    change: SimWeatherChangeInput,
+    replacing: string | null,
+  ): string | null {
+    const others = currentChanges.filter((c) => rowKey(c) !== replacing);
+    if (others.some((c) => rowKey(c) === rowKey(change))) {
+      return `There is already a ${change.site} change at that time.`;
+    }
+    const next = new Set(excluded);
+    // A changed row left out stays left out.
+    if (replacing && next.delete(replacing)) next.add(rowKey(change));
+    setChanges([...others, change], next);
+    setEditing(null);
+    return null;
+  }
+
+  function removeChange(key: string) {
+    const next = new Set(excluded);
+    next.delete(key);
+    setChanges(
+      currentChanges.filter((c) => rowKey(c) !== key),
+      next,
+    );
+    if (editing === key) setEditing(null);
+  }
+
+  // A new change copies the last one's site and conditions (or is GN, IQ70
+  // CC50), at the run's start.
+  function newChange(): SimWeatherChangeInput {
+    const time = startTime
+      ? new Date(`${startTime.replace(" ", "T")}Z`).toISOString()
+      : new Date().toISOString();
+    const last = currentChanges.at(-1);
+    return last
+      ? { ...last, time }
+      : {
+          site: "GN",
+          time,
+          iq: 0.7,
+          cc: 0.5,
+          wv: 1,
+          windSpeed: 0,
+          windDirection: 0,
+        };
   }
 
   function toggle(row: WeatherChangeRow, include: boolean) {
@@ -275,7 +326,15 @@ export function WeatherChangesDialog({
             : "Weather: current"}
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-11/12 max-h-5/6 overflow-y-auto">
+      <DialogContent
+        className="sm:max-w-11/12 max-h-5/6 overflow-y-auto"
+        onEscapeKeyDown={(e) => {
+          // Escape while a row is edited ends the editing, not the dialog.
+          if (editing === null) return;
+          e.preventDefault();
+          setEditing(null);
+        }}
+      >
         <DialogTitle className="text-center">Simulation Weather</DialogTitle>
         <DialogDescription>
           Each change at or before a night&apos;s start sets the conditions the
@@ -286,14 +345,6 @@ export function WeatherChangesDialog({
         </DialogDescription>
 
         <div className="flex flex-row flex-wrap items-end gap-3">
-          <Button
-            className={buttonClass}
-            onClick={() =>
-              update({ source: { kind: "server" }, excluded: new Set() })
-            }
-          >
-            Load server weather files
-          </Button>
           {(["GN", "GS"] as const).map((site) => (
             <div key={site} className="flex flex-col gap-1">
               <Label htmlFor={`weather-csv-${site}`}>
@@ -315,6 +366,8 @@ export function WeatherChangesDialog({
             <Checkbox
               id="weather-align"
               checked={alignToRun}
+              // An edited table holds the changes as aligned when edited.
+              disabled={edited !== null}
               onCheckedChange={(checked) =>
                 update({ alignToRun: checked === true, excluded: new Set() })
               }
@@ -329,6 +382,7 @@ export function WeatherChangesDialog({
             onClick={() => {
               setSelection(NO_WEATHER);
               onRows([]);
+              setEditing(null);
             }}
           >
             Use the current weather
@@ -338,11 +392,33 @@ export function WeatherChangesDialog({
         {!startTime && <p>Choose the visibility range first.</p>}
         {readError && <p className="text-red-500">{readError}</p>}
         {error && <p className="text-red-500">{error.message}</p>}
-        {source && !loading && !error && rows.length === 0 && (
-          <p>No weather changes in the files.</p>
+        {source && !loading && !error && rows.length === 0 && !editing && (
+          <p>
+            {edited
+              ? "No weather changes: add one."
+              : "No weather changes in the files."}
+          </p>
         )}
 
-        {rows.length > 0 && (
+        <div className="flex flex-row flex-wrap items-center gap-3">
+          <Button
+            variant="outline"
+            // Until the files' changes are read, there is nothing to add to.
+            disabled={!startTime || (loading && !edited) || editing !== null}
+            onClick={() => setEditing(NEW_ROW)}
+          >
+            <Plus />
+            Add a change
+          </Button>
+          {edited && (
+            <span className="text-sm text-muted-foreground">
+              Edited table: the files are no longer read. Loading them again
+              discards the edits.
+            </span>
+          )}
+        </div>
+
+        {(rows.length > 0 || editing === NEW_ROW) && (
           <Table>
             <TableHeader>
               <TableRow>
@@ -357,20 +433,36 @@ export function WeatherChangesDialog({
                 <TableHead>WV</TableHead>
                 <TableHead>Wind</TableHead>
                 <TableHead>Note</TableHead>
+                <TableHead />
               </TableRow>
             </TableHeader>
             <TableBody>
+              {editing === NEW_ROW && (
+                <WeatherChangeEditor
+                  initial={newChange()}
+                  onSave={(change) => saveChange(change, null)}
+                  onCancel={() => setEditing(null)}
+                />
+              )}
               {rows.map((row) => {
+                const key = rowKey(row);
+                if (editing === key) {
+                  return (
+                    <WeatherChangeEditor
+                      key={key}
+                      initial={toWeatherChangeInputs([row])[0]}
+                      onSave={(change) => saveChange(change, key)}
+                      onCancel={() => setEditing(null)}
+                    />
+                  );
+                }
                 // A replaced change can still be ticked: it starts the night
                 // if the changes after it are left out.
                 const usable = canBeUsed(row);
-                const included = usable && !excluded.has(rowKey(row));
+                const included = usable && !excluded.has(key);
                 const used = included && row.kind !== "IGNORED";
                 return (
-                  <TableRow
-                    key={rowKey(row)}
-                    className={cn(!used && "opacity-50")}
-                  >
+                  <TableRow key={key} className={cn(!used && "opacity-50")}>
                     <TableCell>
                       <Checkbox
                         checked={included}
@@ -396,6 +488,30 @@ export function WeatherChangesDialog({
                       {row.windSpeed} m/s, {row.windDirection}°
                     </TableCell>
                     <TableCell>{row.note}</TableCell>
+                    <TableCell>
+                      <div className="flex gap-1">
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          title="Change"
+                          aria-label="Change"
+                          disabled={editing !== null || loading}
+                          onClick={() => setEditing(key)}
+                        >
+                          <Pencil />
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          title="Delete"
+                          aria-label="Delete"
+                          disabled={editing !== null || loading}
+                          onClick={() => removeChange(key)}
+                        >
+                          <Trash2 />
+                        </Button>
+                      </div>
+                    </TableCell>
                   </TableRow>
                 );
               })}

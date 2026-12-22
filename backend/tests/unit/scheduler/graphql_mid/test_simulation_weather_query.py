@@ -5,9 +5,9 @@
 import pytest
 
 _QUERY = """
-query Preview($gn: String, $server: Boolean!, $align: Boolean!) {
+query Preview($gn: String, $align: Boolean!) {
   simulationWeatherChanges(startTime: "2026-12-16T08:00:00", numNights: 2,
-                           useServerFiles: $server, gnCsv: $gn, alignToRun: $align) {
+                           gnCsv: $gn, alignToRun: $align) {
     site time localNight iq cc wv windDirection windSpeed kind nightIndex note
   }
 }
@@ -24,7 +24,7 @@ _GN_CSV = """Local_Night,Local_Time,raw_iq,raw_cc,WindDir,WindSpeed
 
 @pytest.mark.asyncio
 async def test_the_preview_says_what_the_run_does_with_each_change(scheduler_schema):
-    result = await scheduler_schema.execute(_QUERY, variable_values={"gn": _GN_CSV, "server": False, "align": False})
+    result = await scheduler_schema.execute(_QUERY, variable_values={"gn": _GN_CSV, "align": False})
     assert result.errors is None, result.errors
     rows = result.data["simulationWeatherChanges"]
     assert [(r["kind"], r["nightIndex"]) for r in rows] == [
@@ -37,11 +37,63 @@ async def test_the_preview_says_what_the_run_does_with_each_change(scheduler_sch
     assert (rows[1]["iq"], rows[1]["cc"], rows[1]["wv"], rows[1]["windSpeed"]) == (0.2, 0.7, 1.0, 6.0)
 
 
+# The same nights in 2024: the CSV of a typical season, not of the run's dates.
+_GN_CSV_2024 = _GN_CSV.replace("2026-12-", "2024-12-")
+
+
 @pytest.mark.asyncio
-async def test_the_server_files_can_be_aligned_to_the_run(scheduler_schema):
-    result = await scheduler_schema.execute(_QUERY, variable_values={"gn": None, "server": True, "align": True})
+async def test_a_csv_can_be_aligned_to_the_run(scheduler_schema):
+    result = await scheduler_schema.execute(_QUERY, variable_values={"gn": _GN_CSV_2024, "align": True})
     assert result.errors is None, result.errors
     rows = result.data["simulationWeatherChanges"]
-    assert {r["site"] for r in rows} == {"GN", "GS"}
-    # The files' first night is the run's first.
-    assert any(r["nightIndex"] == 0 for r in rows)
+    # The CSV's first night is the run's first.
+    assert [(r["kind"], r["nightIndex"]) for r in rows][:3] == [
+        ("START_OF_NIGHT", 0),
+        ("NEW_PLAN", 0),
+        ("NEW_PLAN", 0),
+    ]
+    assert rows[0]["localNight"] == "2026-12-15"
+
+
+@pytest.mark.asyncio
+async def test_without_csvs_or_changes_there_is_no_weather(scheduler_schema):
+    # The server's own weather files are never read.
+    result = await scheduler_schema.execute(_QUERY, variable_values={"gn": None, "align": True})
+    assert result.errors is None, result.errors
+    assert result.data["simulationWeatherChanges"] == []
+
+
+_CHANGES_QUERY = """
+query Preview($changes: [SimWeatherChangeInput!]) {
+  simulationWeatherChanges(startTime: "2026-12-16T08:00:00", numNights: 2, gnCsv: "not read",
+                           alignToRun: true, changes: $changes) {
+    site time iq cc wv windDirection windSpeed kind nightIndex
+  }
+}
+"""
+
+
+@pytest.mark.asyncio
+async def test_the_preview_classifies_the_changes_given_instead_of_the_files(scheduler_schema):
+    # The changes of an edited table: the CSVs and the alignment are left aside.
+    changes = [
+        {"site": "GN", "time": "2026-12-16T03:00:00+00:00", "iq": 0.85, "cc": 0.5, "wv": None},
+        {"site": "GN", "time": "2026-12-16T09:30:00+00:00", "iq": 0.2, "cc": 0.7, "windSpeed": 6.0},
+        {"site": "GS", "time": "2026-12-30T03:00:00+00:00", "iq": 0.7, "cc": 0.8},
+    ]
+    result = await scheduler_schema.execute(_CHANGES_QUERY, variable_values={"changes": changes})
+    assert result.errors is None, result.errors
+    rows = result.data["simulationWeatherChanges"]
+    assert [(r["site"], r["kind"], r["nightIndex"]) for r in rows] == [
+        ("GN", "START_OF_NIGHT", 0),
+        ("GN", "NEW_PLAN", 0),
+        ("GS", "IGNORED", None),
+    ]
+    assert (rows[0]["wv"], rows[1]["windSpeed"]) == (1.0, 6.0)
+
+
+@pytest.mark.asyncio
+async def test_an_empty_list_of_changes_reads_no_csv(scheduler_schema):
+    result = await scheduler_schema.execute(_CHANGES_QUERY, variable_values={"changes": []})
+    assert result.errors is None, result.errors
+    assert result.data["simulationWeatherChanges"] == []

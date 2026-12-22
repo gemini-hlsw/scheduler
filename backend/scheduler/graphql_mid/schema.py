@@ -33,7 +33,6 @@ from scheduler.engine import Engine, SchedulerParameters
 from scheduler.engine.simulation_run import run_simulation_plan
 from scheduler.services.environment import (
     FileBasedEnvService,
-    SimEnvService,
     WeatherChange,
     align_to_first_night,
     assign_weather_changes,
@@ -287,38 +286,40 @@ class Query:
         self,
         start_time: str,
         num_nights: int,
-        use_server_files: bool = True,
         gn_csv: Optional[str] = None,
         gs_csv: Optional[str] = None,
         align_to_run: bool = False,
+        changes: Optional[List[SimWeatherChangeInput]] = None,
     ) -> List[SimWeatherChange]:
         """
         The weather changes a simulation run starting at ``startTime`` for ``numNights`` nights
-        would get from weather CSVs (validation's format), and what it would do with each: set
-        the conditions a night starts with, plan a site again during a night, or ignore it. For
-        checking them before sending them with runSchedule.
+        would get, and what it would do with each: set the conditions a night starts with, plan
+        a site again during a night, or ignore it. For checking them before sending them with
+        runSchedule. The weather always comes from the request: the server's own files are not
+        read.
 
         Args:
-            use_server_files: read the server's simulation weather files for both sites.
-                False: read only the CSVs given (gnCsv, gsCsv).
-            align_to_run: move the changes by whole days, so the first night in the files is
-                the run's first night.
+            gn_csv, gs_csv: weather CSVs (validation's format) the user picked, as text.
+            align_to_run: move the CSVs' changes by whole days, so their first night is the
+                run's first night.
+            changes: the changes themselves, e.g. a table edited in the UI, as runSchedule takes
+                them. Given, the CSVs are not read and the changes are not aligned.
         """
         if num_nights < 1:
             raise ValueError('A simulation run plans at least one night.')
         start = datetime.fromisoformat(start_time).replace(tzinfo=ZoneInfo("UTC"))
-        if use_server_files:
-            env = await asyncio.to_thread(SimEnvService)
-            changes = [c for site in ALL_SITES for c in env.weather_changes(site)]
+        if changes is not None:
+            weather = _weather_changes(changes)
+            align_to_run = False
         else:
             csvs = {Site.GN: gn_csv, Site.GS: gs_csv}
-            changes = [
+            weather = [
                 c for site, text in csvs.items() if text for c in FileBasedEnvService.read_weather_csv(text, site)
             ]
         windows = await asyncio.to_thread(run_night_windows, start, range(num_nights), ALL_SITES)
         if align_to_run:
-            changes = align_to_first_night(changes, windows)
-        return [SimWeatherChange.from_assigned(a) for a in assign_weather_changes(changes, windows)]
+            weather = align_to_first_night(weather, windows)
+        return [SimWeatherChange.from_assigned(a) for a in assign_weather_changes(weather, windows)]
 
     @strawberry.field
     async def plan_status(self) -> PlanStatusResponse:
