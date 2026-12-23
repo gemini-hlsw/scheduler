@@ -50,7 +50,7 @@ class EventConsumer:
         self.scheduler_queue = scheduler_queue
         self.nightly_timeline_store = nightly_timeline_store
         self.resource_handler = ResourceEventHandler(self.scheduler_queue, nightly_timeline_store)
-        self.weather_handler = WeatherEventHandler(self.scheduler_queue, nightly_timeline_store)
+        self.weather_handler = WeatherEventHandler(self.scheduler_queue, nightly_timeline_store, execution_tracker)
         self.odb_handler = ODBEventHandler(self.scheduler_queue, nightly_timeline_store, execution_tracker)
         # The ODB handler owns the idle watch, which has to start when a plan takes effect and
         # not only when the ODB reports something. The store tells it when that happens.
