@@ -1,0 +1,1 @@
+Plans from the Operation server only show the plan generated, from its start on. The observations earlier plans had scheduled before it are no longer shown, or counted as observed time, as if they had been executed: the observers may have executed something else. Simulation runs still show the whole night.

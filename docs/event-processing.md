@@ -95,11 +95,11 @@ sequenceDiagram
             alt no plan in effect yet tonight
                 E->>TS: stitch, plan takes effect
                 E->>A: record IN_EFFECT
-                E-->>UI: NewNightPlans (broadcast)
+                E-->>UI: NewNightPlans (broadcast), only the plan generated
             else a plan is already in effect
                 E->>TS: stitch onto a copy
                 E->>A: record PROPOSED
-                E-->>UI: ProposedNightPlans (broadcast)
+                E-->>UI: ProposedNightPlans (broadcast), only the plan generated
                 UI->>API: decidePlan(accept / discard)
                 API->>TS: accepted: the copy becomes the plan in effect
                 API-->>UI: PlanDecision (broadcast)
@@ -222,6 +222,7 @@ flowchart TD
 | `_prepare_plan` | Rebuilds the pipeline from the ODB and reads the weather service | Nothing: `prepare()` built it once for every night |
 | `_plan` | The core's: `run_rt` | Charges the plan each site gives up up to where the new one starts (undoable), then `run_rt` |
 | `_proposes_plan` / `_propose` | Later plans of a night wait for `decidePlan` | Never: each plan takes effect at once |
+| `_delivered_timeline` | Only the plan generated: earlier plans were not necessarily executed. The stored timeline stays stitched, for the Night Monitor | The whole stitched timeline |
 | `_plan_took_effect` | Expires a waiting proposal, archives the plan | Makes the new plan the one each site follows, charged when the site is planned again or its night ends. Nothing is archived: the run is, once, at its end (`night_plans`) |
 | `_night_ended` | Clears the timeline, waits for the next night | Keeps the timeline, returns to the `MultiNightManager` |
 | `_plan_failed` | Expires a waiting proposal | Undoes the charge of the plan it was to replace: that plan is still in the timeline, so it stays in effect and is charged in full when its night ends |

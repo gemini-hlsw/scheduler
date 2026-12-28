@@ -88,10 +88,15 @@ async def _compute(engine: RealTimeEngine):
         patch(
             f"{_MODULE}.SNightTimelines.from_computed_stitched_timelines",
             return_value=SNightTimelines(night_timeline=[]),
-        ),
+        ) as serialize,
         patch(f"{_MODULE}.SRunSummary.from_computed_run_summary", return_value=_summary("computed")),
     ):
-        return await engine._compute_event_plan(_event())
+        plans = await engine._compute_event_plan(_event())
+        # What is sent is the plan alone, not stitched to the ones before it.
+        store = engine.nightly_timeline_store
+        planned = store.copy if store.plan_in_effect() else store.live
+        assert serialize.call_args.args[0] is planned.without_history.return_value
+        return plans
 
 
 @pytest.mark.asyncio
