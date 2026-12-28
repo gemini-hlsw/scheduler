@@ -2,7 +2,7 @@
 # For license information see LICENSE or https://opensource.org/licenses/BSD-3-Clause
 import sys
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import ClassVar, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
@@ -315,6 +315,31 @@ class NightlyTimeline:
         entry = TimelineEntry(time_slot, event, plan, [], new_timeloss_windows, timestats)
 
         self.stitched_timeline[night_idx][site].append(entry)
+
+    def without_history(self) -> 'NightlyTimeline':
+        """
+        A view of this timeline with only the last plan generated for each site, as it was generated:
+        nothing of the plans before it, which were not necessarily executed.
+
+        Its time stats leave out the night before the plan starts, since what happened then is not
+        known: unscheduled is only what the plan leaves empty from its start on. The plans are shared
+        with this timeline, not copied, and a site with no plan is left out.
+        """
+        view = NightlyTimeline()
+        view.night_length = self.night_length
+        view.twilights = self.twilights
+        view.custom_night_times = self.custom_night_times
+        for night_idx, entries_by_site in self.timeline.items():
+            for site, entries in entries_by_site.items():
+                last = next((e for e in reversed(entries) if e.plan_generated is not None), None)
+                if last is None:
+                    continue
+                stats = last.timestats
+                unscheduled = max(0, stats.night_length - int(last.start_time_slot) - stats.scheduled)
+                entry = replace(last, timestats=replace(stats, unscheduled=unscheduled))
+                view.timeline.setdefault(night_idx, {})[site] = [entry]
+                view.stitched_timeline.setdefault(night_idx, {})[site] = [entry]
+        return view
 
     def calculate_time_losses(self, night_idx: NightIndex, site: Site) -> None:
         """

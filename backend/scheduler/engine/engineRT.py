@@ -65,6 +65,7 @@ class EngineRT(ABC):
     - _prepare_plan: what is done before each plan (operation rebuilds the pipeline).
     - _plan: around the optimizer run (a multi-night run charges the plan given up).
     - _proposes_plan / _propose: whether a plan waits for an operator to accept it.
+    - _delivered_timeline: what of the timeline is sent (operation leaves out the earlier plans).
     - _plan_took_effect: after a plan takes effect (operation archives it).
     - _night_ended: at the end of the night, whether the loop waits for the next one.
     - _plan_failed: after a plan fails.
@@ -482,12 +483,11 @@ class EngineRT(ABC):
             collected_ids = frozenset(self.scp.collector.get_observation_ids())
             if not propose:
                 self.nightly_timeline_store.set_collected_observation_ids(collected_ids)
+            delivered = self._delivered_timeline(nightly_timeline)
             run_summary = StatCalculator.calculate_stitched_timeline_stats(
-                nightly_timeline, self.params.night_indices, self.params.sites, self.scp.collector, self.scp.ranker
+                delivered, self.params.night_indices, self.params.sites, self.scp.collector, self.scp.ranker
             )
-            s_timelines = SNightTimelines.from_computed_stitched_timelines(
-                nightly_timeline, self.scp.collector.get_program
-            )
+            s_timelines = SNightTimelines.from_computed_stitched_timelines(delivered, self.scp.collector.get_program)
         s_plan_summary = SRunSummary.from_computed_run_summary(run_summary)
 
         if propose:
@@ -535,6 +535,13 @@ class EngineRT(ABC):
     def _proposes_plan(self) -> bool:
         """Whether the plan being computed waits for an operator's decision. Never, by default."""
         return False
+
+    def _delivered_timeline(self, timeline: NightlyTimeline) -> NightlyTimeline:
+        """
+        What is sent and archived of the timeline a plan was just added to. All of it, by default:
+        each plan stitched after what the ones before it had scheduled up to its start.
+        """
+        return timeline
 
     def _propose(
         self,

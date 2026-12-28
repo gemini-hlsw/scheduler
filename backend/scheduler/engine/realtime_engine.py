@@ -51,6 +51,8 @@ class RealTimeEngine(EngineRT):
     - Only an operator asking for a plan computes one (triggers_plan).
     - The night's first plan takes effect at once; a later one is proposed, and only takes
       effect when an operator accepts it (decide_plan).
+    - Only the plan generated is sent and archived, without what earlier plans had scheduled before
+      it (_delivered_timeline).
     - Every plan is kept in the plan archive.
     - At the end of the night the timeline is cleared and the loop waits for the next night.
     """
@@ -83,6 +85,13 @@ class RealTimeEngine(EngineRT):
     def _proposes_plan(self) -> bool:
         # The night's first plan has nothing to be compared with, so it takes effect at once.
         return self.nightly_timeline_store.plan_in_effect()
+
+    def _delivered_timeline(self, timeline: NightlyTimeline) -> NightlyTimeline:
+        # An accepted plan is not necessarily what the observers executed, so what earlier plans had
+        # scheduled is not presented as observed. The stored timeline stays stitched: the Night
+        # Monitor looks up in it the observation being executed, and the rest of its group.
+        # TODO: Deliver what was really executed once it can be read from GPP.
+        return timeline.without_history()
 
     def _propose(
         self,
