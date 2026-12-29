@@ -169,6 +169,10 @@ class Collector(SchedulerComponent):
     # the observation.
     _observations: Dict[ObservationID, Tuple[Observation, Optional[Target]]] = field(default_factory=dict, init=False)
 
+    # The observations apply_ignored_observations set inactive, so un-ignoring one restores only
+    # what was flipped here and never reactivates an observation that came in inactive.
+    _ignored_obs_ids: set[ObservationID] = field(default_factory=set, init=False)
+
     # The target information is dependent on the:
     # 1. TargetName
     # 2. ObservationID (for the associated constraints and site)
@@ -324,6 +328,26 @@ class Collector(SchedulerComponent):
         Otherwise, return None.
         """
         return self._programs.get(program_id, None)
+
+    def apply_ignored_observations(self, ignored: FrozenSet[str]) -> None:
+        """
+        Set inactive the observations the operators chose to ignore, so the Selector passes over them.
+
+        Args:
+            ignored: observation labels, or program labels to ignore all of a program's observations.
+        """
+        for program_id, program in self._programs.items():
+            program_ignored = program_id.id in ignored
+            for obs in program.observations():
+                if program_ignored or obs.id.id in ignored:
+                    if obs.active:
+                        obs.active = False
+                        self._ignored_obs_ids.add(obs.id)
+                elif obs.id in self._ignored_obs_ids:
+                    obs.active = True
+                    self._ignored_obs_ids.discard(obs.id)
+        if self._ignored_obs_ids:
+            _logger.info(f'Ignoring observations: {sorted(o.id for o in self._ignored_obs_ids)}.')
 
     def get_all_observations(self) -> Iterable[Observation]:
         return [obs_data[0] for obs_data in self._observations.values()]

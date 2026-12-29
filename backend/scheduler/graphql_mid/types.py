@@ -656,6 +656,26 @@ class ProgramSelection:
 
 
 @strawberry.type
+class IgnoredObservations:
+    """The observation and program labels the operation plans leave out, shared by every browser."""
+
+    ignored: List[str]
+
+    @staticmethod
+    def from_ids(ignored: FrozenSet[str]) -> 'IgnoredObservations':
+        return IgnoredObservations(ignored=sorted(ignored))
+
+
+@strawberry.type
+class IgnorableObservation:
+    """An observation the operation Collector loaded, for the ignore search."""
+
+    id: str
+    program_id: str
+    title: str
+
+
+@strawberry.type
 class VisibilityAggregatorStatus:
     """Current state of the background visibility-aggregator cron."""
 

@@ -16,7 +16,8 @@ from typing import FrozenSet, Optional
 import traceback
 from .params import BuildParameters, SchedulerParameters, build_params_store, default_operation_parameters
 from scheduler.core.scp.scp import SCP
-from scheduler.core.builder.modes import dispatch_with
+from scheduler.core.builder.modes import SchedulerModes, dispatch_with
+from scheduler.core.components.collector.ignored_observations import ignored_observations
 from scheduler.core.builder import Blueprints, GppBuilder
 from scheduler.core.sources import Sources
 from scheduler.services import logger_factory
@@ -456,6 +457,10 @@ class EngineRT(ABC):
             NewNightPlans, or ProposedNightPlans if the plan waits for an operator's decision.
         """
         await self._prepare_plan(event)
+
+        # Read on every plan, so a change in the UI takes effect without rebuilding the Collector.
+        if self.params.mode is SchedulerModes.OPERATION:
+            self.scp.collector.apply_ignored_observations(ignored_observations.get())
 
         sites = self._event_sites(event)
         night_idx = self.current_night

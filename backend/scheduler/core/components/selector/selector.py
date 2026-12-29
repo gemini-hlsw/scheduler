@@ -503,6 +503,11 @@ class Selector(SchedulerComponent):
             logger.debug(f'Observation {obs.id.id} has a status of {obs.status.name}. Skipping.')
             return group_data_map
 
+        # Set inactive by the Collector when an operator ignores it.
+        if not obs.active:
+            logger.debug(f'Observation {obs.id.id} is inactive. Skipping.')
+            return group_data_map
+
         if obs.status not in {ObservationStatus.READY, ObservationStatus.ONGOING}:
             raise ValueError(f'Observation {obs.id.id} has a status of {obs.status.name}.')
 
