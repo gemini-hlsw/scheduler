@@ -90,6 +90,16 @@ type GroupCoverage {
   skipped: Int!
 }
 
+type IgnorableObservation {
+  id: String!
+  programId: String!
+  title: String!
+}
+
+type IgnoredObservations {
+  ignored: [String!]!
+}
+
 """
 The `JSON` scalar type represents JSON values as specified by [ECMA-404](https://ecma-international.org/wp-content/uploads/ECMA-404_2nd_edition_december_2017.pdf).
 """
@@ -100,6 +110,8 @@ type Mutation {
   decidePlan(proposalId: String!, accept: Boolean!): PlanDecision!
   setProgramSelection(programIds: [String!]!, selected: Boolean!): ProgramSelection!
   resetProgramSelection: ProgramSelection!
+  setIgnoredObservations(ids: [String!]!, ignored: Boolean!): IgnoredObservations!
+  resetIgnoredObservations: IgnoredObservations!
 }
 
 type NewNightPlans {
@@ -198,6 +210,7 @@ type Query {
   planStatus: PlanStatusResponse!
   operationNight: [SiteNight!]!
   availablePrograms(nightDate: Date = null): [AvailableProgram!]!
+  ignorableObservations: [IgnorableObservation!]!
   visibilityAggregatorStatus: VisibilityAggregatorStatus!
   visibilityCoverage(nightDate: Date = null, refresh: Boolean! = false): VisibilityCoverage!
   observationCoverage(nightDate: Date = null, status: ObservationStatus = null, site: String = null, programLabel: String = null, search: String = null, limit: Int! = 50, offset: Int! = 0, refresh: Boolean! = false): ObservationCoveragePage!
@@ -392,6 +405,7 @@ type Subscription {
   queueSchedule(scheduleId: String!): NightPlansResponseRT!
   buildParametersUpdates: BuildParametersResponse!
   programSelectionUpdates: ProgramSelection!
+  ignoredObservationsUpdates: IgnoredObservations!
   schedulerEvents: SchedulerEvent!
   planStatusUpdates: PlanStatusResponse!
 }

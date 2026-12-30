@@ -21,3 +21,19 @@ export const resetProgramSelection = graphql(`
     }
   }
 `);
+
+export const setIgnoredObservations = graphql(`
+  mutation setIgnoredObservations($ids: [String!]!, $ignored: Boolean!) {
+    setIgnoredObservations(ids: $ids, ignored: $ignored) {
+      ignored
+    }
+  }
+`);
+
+export const resetIgnoredObservations = graphql(`
+  mutation resetIgnoredObservations {
+    resetIgnoredObservations {
+      ignored
+    }
+  }
+`);

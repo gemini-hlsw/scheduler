@@ -6,12 +6,14 @@ import { cn } from "@/lib/utils";
 import { SITE_TIME_ZONES, toSiteWallClock } from "@/helpers/utcTime";
 import { RunButton } from "../ControlPanel/RunButton";
 import { ProgramSelectorDialog } from "../ControlPanel/ProgramSelectorDialog";
+import { IgnoreObservationsDialog } from "../ControlPanel/IgnoreObservationsDialog";
 import { VisibilityNights } from "../ControlPanel/VisibilityNights";
 import { NightTimeInput, NightWindow } from "../ControlPanel/NightTimeInput";
 import { GlobalStateContext } from "../GlobalState/GlobalState";
 import { OPERATION_BACKEND } from "../GlobalState/RealtimeBackend";
 import { updateBuildParameters } from "../BuildParameters/mutation";
 import { useProgramSelection } from "../BuildParameters/useProgramSelection";
+import { useIgnoredObservations } from "../BuildParameters/useIgnoredObservations";
 import { nightTimesInput } from "../BuildParameters/nightTimes";
 import {
   BadgeRow,
@@ -95,6 +97,7 @@ export default function OperationBuildParameters() {
     .filter((d): d is Date => Boolean(d))
     .sort((a, b) => a.getTime() - b.getTime())[0];
   const selection = useProgramSelection(clientName, nightDate);
+  const ignoredObservations = useIgnoredObservations(clientName);
 
   function sendBuildParams() {
     buildParams({
@@ -228,6 +231,16 @@ export default function OperationBuildParameters() {
           full={true}
         />
       </div>
+      <IgnoreObservationsDialog
+        observations={ignoredObservations.observations}
+        programLabels={selection.programs.map((p) => p.label)}
+        ignored={ignoredObservations.ignored}
+        setIgnored={ignoredObservations.setIgnored}
+        reset={ignoredObservations.reset}
+        loading={ignoredObservations.loading}
+        // The loaded observations change with every build: read the latest on open.
+        onOpen={ignoredObservations.refetch}
+      />
     </div>
   );
 }

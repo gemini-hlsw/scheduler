@@ -46,7 +46,9 @@ from scheduler.shared_queue import (
     pending_plan_responses,
     build_parameters_subscribers,
     program_selection_subscribers,
+    ignored_observations_subscribers,
 )
+from scheduler.core.components.collector.ignored_observations import ignored_observations
 from scheduler.clients.gpp import gpp
 from scheduler.services.sight.database.connection import session_scope
 from scheduler.services.visibility_status.coverage import (
@@ -76,6 +78,8 @@ from .types import (
     BuildParametersResponse,
     AvailableProgram,
     ProgramSelection,
+    IgnoredObservations,
+    IgnorableObservation,
     VisibilityAggregatorStatus,
     VisibilityCoverage,
     ObservationCoveragePage,
@@ -368,6 +372,22 @@ class Query:
         return [AvailableProgram(id=p[1], ref_label=p[0]) for p in results]
 
     @strawberry.field
+    async def ignorable_observations(self) -> list[IgnorableObservation]:
+        """The observations the operation Scheduler loaded, to search for one to ignore.
+        Empty until its first build."""
+        _check_operation_request('ignorableObservations')
+        op_process = process_manager.get_operation_process()
+        scp = getattr(op_process.engine, 'scp', None) if op_process is not None and op_process.engine else None
+        if scp is None:
+            return []
+        collector = scp.collector
+        return [
+            IgnorableObservation(id=obs.id.id, program_id=program_id.id, title=obs.title)
+            for program_id in list(collector.get_program_ids())
+            for obs in collector.get_program(program_id).observations()
+        ]
+
+    @strawberry.field
     async def visibility_aggregator_status(self) -> VisibilityAggregatorStatus:
         """Is the aggregator running, and when will it finish?
 
@@ -631,6 +651,20 @@ class Subscription:
             program_selection_subscribers.discard(client_queue)
 
     @strawberry.subscription
+    async def ignored_observations_updates(self) -> AsyncGenerator[IgnoredObservations, None]:
+        """The ignored observations: the current ones first, then every change."""
+        _check_operation_request('ignoredObservationsUpdates')
+        client_queue = asyncio.Queue()
+        # Subscribe before reading, so a change landing in between is not lost.
+        ignored_observations_subscribers.add(client_queue)
+        try:
+            yield IgnoredObservations.from_ids(ignored_observations.get())
+            while True:
+                yield IgnoredObservations.from_ids(await client_queue.get())
+        finally:
+            ignored_observations_subscribers.discard(client_queue)
+
+    @strawberry.subscription
     async def scheduler_events(self) -> AsyncGenerator[SchedulerEvent, None]:
         """Every event the operation Scheduler receives: the recent ones first, oldest first,
         then each new one as it arrives."""
@@ -714,6 +748,31 @@ class Mutation:
         deselected = await build_params_store.reset_program_selection()
         _broadcast_program_selection(deselected)
         return ProgramSelection.from_ids(deselected)
+
+    @strawberry.mutation
+    async def set_ignored_observations(
+        self, info: strawberry.Info, ids: list[str], ignored: bool
+    ) -> IgnoredObservations:
+        """Ignore, or stop ignoring, these observation or program labels in the next operation plans."""
+        _check_operation_request('setIgnoredObservations')
+        _logger.info(f"Observations {'ignored' if ignored else 'restored'} by {_requester(info)}: {ids}")
+        result = ignored_observations.set_ignored(ids, ignored)
+        _broadcast_ignored_observations(result)
+        return IgnoredObservations.from_ids(result)
+
+    @strawberry.mutation
+    async def reset_ignored_observations(self, info: strawberry.Info) -> IgnoredObservations:
+        """Stop ignoring every observation."""
+        _check_operation_request('resetIgnoredObservations')
+        _logger.info(f"Ignored observations reset by {_requester(info)}")
+        result = ignored_observations.reset()
+        _broadcast_ignored_observations(result)
+        return IgnoredObservations.from_ids(result)
+
+
+def _broadcast_ignored_observations(ignored: frozenset[str]) -> None:
+    for queue in ignored_observations_subscribers:
+        queue.put_nowait(ignored)
 
 
 def _broadcast_program_selection(deselected: frozenset[str]) -> None:

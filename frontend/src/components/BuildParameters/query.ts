@@ -25,3 +25,13 @@ export const buildParametersQuery = graphql(`
     }
   }
 `);
+
+export const ignorableObservationsQuery = graphql(`
+  query ignorableObservations {
+    ignorableObservations {
+      id
+      programId
+      title
+    }
+  }
+`);

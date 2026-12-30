@@ -24,3 +24,11 @@ export const programSelectionSubscription = graphql(`
     }
   }
 `);
+
+export const ignoredObservationsSubscription = graphql(`
+  subscription ignoredObservationsUpdates {
+    ignoredObservationsUpdates {
+      ignored
+    }
+  }
+`);
