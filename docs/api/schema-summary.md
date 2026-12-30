@@ -326,6 +326,8 @@ type SVisit {
   exploreUrl: String
   groupId: String
   groupName: String
+  visibleWindows: [VisibleInterval!]
+  remainingVisibleMinutes: Int
 }
 
 type SchedulerEvent {

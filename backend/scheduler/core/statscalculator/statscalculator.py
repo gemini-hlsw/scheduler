@@ -2,7 +2,8 @@
 # For license information see LICENSE or https://opensource.org/licenses/BSD-3-Clause
 
 from collections import Counter
-from typing import Dict, FrozenSet
+from datetime import datetime, timedelta
+from typing import Dict, FrozenSet, List, Tuple
 
 import numpy as np
 from lucupy.minimodel import Band, ProgramID, NightIndex, Program, TooType
@@ -33,6 +34,22 @@ class StatCalculator:
     _UNSCHEDULE_KEY: TimeLossType = 'unschedule'
     _WEATHER_KEY: TimeLossType = 'weather'
     _FAULT_KEY: TimeLossType = 'faults'
+
+    @staticmethod
+    def visible_windows(
+        visibility_slot_idx: np.ndarray, night_start: datetime, time_slot_length: timedelta
+    ) -> List[Tuple[datetime, datetime]]:
+        """Group the visible slots into contiguous ranges of time, end exclusive."""
+        if len(visibility_slot_idx) == 0:
+            return []
+        idx = np.asarray(visibility_slot_idx)
+        breaks = np.where(np.diff(idx) > 1)[0]
+        starts = np.concatenate(([idx[0]], idx[breaks + 1]))
+        ends = np.concatenate((idx[breaks], [idx[-1]])) + 1
+        return [
+            (night_start + int(s) * time_slot_length, night_start + int(e) * time_slot_length)
+            for s, e in zip(starts, ends)
+        ]
 
     @staticmethod
     def calculate_stitched_timeline_stats(
@@ -104,6 +121,14 @@ class StatCalculator:
 
                         # check completion
                         completion_fraction[obs.band] += 1
+
+                        # Like altitudes, windows are kept from the first time they are calculated.
+                        if visit.visible_windows is None:
+                            ti = collector.get_target_info(obs.id)
+                            if ti is not None and night_idx in ti:
+                                visit.visible_windows = StatCalculator.visible_windows(
+                                    ti[night_idx].visibility_slot_idx, plan.start, plan.time_slot_length
+                                )
 
                         # Calculate altitude data
                         if not calculate_alt_degs:

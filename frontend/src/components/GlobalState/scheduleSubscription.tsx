@@ -62,6 +62,11 @@ export const nightPlansFields = graphql(`
                 sb
                 wv
               }
+              visibleWindows {
+                start
+                end
+              }
+              remainingVisibleMinutes
             }
             nightStats {
               planScore

@@ -3,7 +3,7 @@
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import final, Optional, List
+from typing import final, Optional, List, Tuple
 
 from lucupy.minimodel import Observation
 
@@ -31,3 +31,6 @@ class Visit:
     atom_times: List[int]  # List of times for each atom in the visit, in slots
     group_id: Optional[str] = None
     group_name: Optional[str] = None
+    # Ranges of the night (site local, end exclusive) where the observation is allowed to be observed:
+    # sky brightness, airmass / hour angle and timing windows. None until the stats calculator fills it.
+    visible_windows: Optional[List[Tuple[datetime, datetime]]] = field(default=None, compare=False)

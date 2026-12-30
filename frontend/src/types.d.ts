@@ -125,6 +125,11 @@ export interface Visit {
   // Visits sharing a groupId have to be done together.
   groupId?: string | null;
   groupName?: string | null;
+  // When the observation is allowed to be observed this night (sky brightness, airmass /
+  // hour angle, timing windows), in UTC; null when the backend had no target info.
+  visibleWindows?: { start: string; end: string }[] | null;
+  // Visible minutes left in the night from the visit's start.
+  remainingVisibleMinutes?: number | null;
 }
 
 export interface NightStats {
